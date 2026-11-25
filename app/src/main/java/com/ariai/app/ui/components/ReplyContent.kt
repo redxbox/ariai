@@ -142,10 +142,10 @@ private fun highlightCode(code: String, language: String, baseColor: Color): Ann
         """(?m)//[^\n]*|/\*[\s\S]*?\*/|#[^\n]*|"{3}[\s\S]*?"{3}|'''[\s\S]*?'''|`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b\d+(?:\.\d+)?\b|\b(?:$keywordPattern)\b"""
     )
     val darkText = baseColor.luminance() > 0.5f
-    val keywordColor = if (darkText) Color(0xFFD8B4FE) else Color(0xFF7137A8)
-    val stringColor = if (darkText) Color(0xFF9FE0A8) else Color(0xFF236B38)
+    val keywordColor = if (darkText) Color(0xFF8FDCDD) else Color(0xFF0C7D80)
+    val stringColor = if (darkText) Color(0xFF7FD9DA) else Color(0xFF0E6F72)
     val commentColor = if (darkText) Color(0xFFA2A7B0) else Color(0xFF747A85)
-    val numberColor = if (darkText) Color(0xFFFFC078) else Color(0xFFB85618)
+    val numberColor = if (darkText) Color(0xFF9AD0F0) else Color(0xFF2A6E9A)
 
     return buildAnnotatedString {
         var cursor = 0

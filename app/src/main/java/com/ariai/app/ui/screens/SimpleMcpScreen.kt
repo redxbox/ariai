@@ -191,7 +191,7 @@ fun SimpleMcpScreen(
                             val statusColor = when {
                                 status.error != null -> Color(0xFFB3261E)
                                 status.isConnecting -> Accent
-                                status.checkedAtMillis != null -> Color(0xFF2E7D5B)
+                                status.checkedAtMillis != null -> Color(0xFF0C7D80)
                                 else -> Ink.copy(alpha = 0.55f)
                             }
                             when {
