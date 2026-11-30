@@ -27,9 +27,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.clickable
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -778,7 +781,22 @@ fun AppRoot(viewModel: AppViewModel) {
             shape = aboutShape,
             containerColor = AriCard,
             title = { Text(tx("About AriAi"), color = AriInk, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) },
-            text = { Text("${tx("Version")} ${BuildConfig.VERSION_NAME}", color = AriMuted) },
+            text = {
+                val uriHandler = LocalUriHandler.current
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("${tx("Version")} ${BuildConfig.VERSION_NAME}", color = AriMuted)
+                    Text(tx("Developer"), fontSize = 12.sp, color = AriMuted)
+                    Text("وحید مهرابادی", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = AriInk)
+                    Text(tx("Software engineer"), color = AriInk)
+                    Text(tx("Support"), fontSize = 12.sp, color = AriMuted, modifier = Modifier.padding(top = 4.dp))
+                    Text(
+                        "bahramiuan@gmail.com",
+                        color = AriInk,
+                        textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                        modifier = Modifier.clickable { uriHandler.openUri("mailto:bahramiuan@gmail.com?subject=AriAi") }
+                    )
+                }
+            },
             confirmButton = {
                 TextButton(onClick = { showAbout = false }) { Text(tx("Close")) }
             }
