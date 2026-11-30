@@ -442,6 +442,8 @@ internal val faStrings: Map<String, String> = mapOf(
         "Version" to "نسخه",
         "Developer" to "سازنده",
         "Software engineer" to "مهندس نرم‌افزار",
+        "Check for updates" to "بررسی بروزرسانی",
+        "Install the store app to use this." to "برای این کار باید برنامه‌ی فروشگاه نصب باشد.",
         "Support" to "پشتیبانی",
         "Vision input" to "ورودی تصویر",
         "Vision" to "بینایی تصویری",

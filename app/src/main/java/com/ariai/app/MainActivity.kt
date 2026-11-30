@@ -55,6 +55,7 @@ import com.ariai.app.data.models.ProviderType
 import com.ariai.app.data.remote.OAuthAuthorizationLauncher
 import com.ariai.app.data.models.SearchMode
 import com.ariai.app.util.UiLang
+import com.ariai.app.util.StoreActions
 import com.ariai.app.util.tx
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -775,6 +776,7 @@ fun AppRoot(viewModel: AppViewModel) {
 
     if (showAbout) {
         val aboutShape = paperPopupShape(26.dp)
+        val aboutContext = LocalContext.current
         AlertDialog(
             onDismissRequest = { showAbout = false },
             modifier = paperPopupModifier(aboutShape),
@@ -799,6 +801,9 @@ fun AppRoot(viewModel: AppViewModel) {
             },
             confirmButton = {
                 TextButton(onClick = { showAbout = false }) { Text(tx("Close")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { StoreActions.checkUpdate(aboutContext) }) { Text(tx("Check for updates")) }
             }
         )
     }

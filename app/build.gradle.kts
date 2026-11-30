@@ -21,6 +21,20 @@ if (releaseSigningConfigured) {
     require(file(requireNotNull(releaseKeystorePath)).isFile) { "The configured release keystore file does not exist." }
 }
 
+// Store builds: -PariaiStore=myket or -PariaiStore=bazaar. Default "github" keeps the existing direct-download build.
+val ariaiStore: String = (findProperty("ariaiStore") as String?)?.trim()?.ifBlank { null } ?: "github"
+require(ariaiStore in setOf("github", "myket", "bazaar")) { "ariaiStore must be github, myket, or bazaar." }
+val storePackage = when (ariaiStore) {
+    "myket" -> "ir.mservices.market"
+    "bazaar" -> "com.farsitel.bazaar"
+    else -> ""
+}
+val storeUpdateUri = when (ariaiStore) {
+    "myket" -> "myket://check-update?id=com.ariai.app"
+    "bazaar" -> "bazaar://details?id=com.ariai.app"
+    else -> ""
+}
+
 android {
     namespace = "com.ariai.app"
     compileSdk = 36
@@ -32,6 +46,9 @@ android {
         versionCode = 5
         versionName = "2.3.0-stable"
         manifestPlaceholders["appAuthRedirectScheme"] = "com.ariai.app"
+        buildConfigField("String", "STORE", "\"$ariaiStore\"")
+        buildConfigField("String", "STORE_PACKAGE", "\"$storePackage\"")
+        buildConfigField("String", "UPDATE_URI", "\"$storeUpdateUri\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
