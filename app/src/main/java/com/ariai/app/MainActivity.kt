@@ -792,10 +792,16 @@ fun AppRoot(viewModel: AppViewModel) {
                     Text(tx("Software engineer"), color = AriInk)
                     Text(tx("Support"), fontSize = 12.sp, color = AriMuted, modifier = Modifier.padding(top = 4.dp))
                     Text(
-                        "bahramiuan@gmail.com",
+                        "support@ariai.codes",
                         color = AriInk,
                         textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
-                        modifier = Modifier.clickable { uriHandler.openUri("mailto:bahramiuan@gmail.com?subject=AriAi") }
+                        modifier = Modifier.clickable { uriHandler.openUri("mailto:support@ariai.codes?subject=AriAi") }
+                    )
+                    Text(
+                        "www.ariai.codes",
+                        color = AriInk,
+                        textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                        modifier = Modifier.clickable { uriHandler.openUri("https://www.ariai.codes") }
                     )
                 }
             },
