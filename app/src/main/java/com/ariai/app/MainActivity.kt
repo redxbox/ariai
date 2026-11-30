@@ -703,7 +703,15 @@ fun AppRoot(viewModel: AppViewModel) {
                 }
 
                 composable("storage") {
+                    val generatedItems by viewModel.generatedMediaItems.collectAsStateWithLifecycle()
+                    LaunchedEffect(Unit) { viewModel.refreshGeneratedMediaItems() }
                     StorageScreen(
+                        generatedItems = generatedItems,
+                        onDeleteGenerated = { paths ->
+                            viewModel.deleteGeneratedMedia(paths) {
+                                scope.launch { snackbarHostState.showSnackbar(tx("Generated files deleted")) }
+                            }
+                        },
                         chats = chats,
                         onClearAll = {
                             val ids = chats.map { it.id }

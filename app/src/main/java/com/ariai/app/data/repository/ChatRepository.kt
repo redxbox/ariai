@@ -317,17 +317,34 @@ class ChatRepository(
         }
     }
 
-    suspend fun generatedMediaBytes(): Long = withContext(Dispatchers.IO) {
-        val legacyAttachments = db.messageDao().getAllAttachmentsJson()
-            .flatMapTo(mutableSetOf()) { parseAttachments(it).mapNotNull { a -> a.uri } }
-        ImageStore.generatedBytes(legacyAttachments)
+    suspend fun generatedMediaBytes(): Long = withContext(Dispatchers.IO) { ImageStore.generatedBytes() }
+
+    /** Every generated file, with the chats whose messages still point at it. */
+    suspend fun generatedMediaItems(): List<GeneratedMediaItem> = withContext(Dispatchers.IO) {
+        val chatsByPath = HashMap<String, MutableSet<String>>()
+        db.messageDao().getAllMessagesSync().forEach { message ->
+            message.storagePaths().forEach { path ->
+                chatsByPath.getOrPut(canonicalKey(path)) { mutableSetOf() }.add(message.chatId)
+            }
+        }
+        ImageStore.generatedFiles().map { file ->
+            GeneratedMediaItem(
+                path = file.absolutePath,
+                name = file.name,
+                bytes = file.length(),
+                chatIds = chatsByPath[canonicalKey(file.absolutePath)].orEmpty()
+            )
+        }.sortedByDescending { it.bytes }
     }
 
-    suspend fun clearGeneratedMedia(): Int = withContext(Dispatchers.IO) {
-        val legacyAttachments = db.messageDao().getAllAttachmentsJson()
-            .flatMapTo(mutableSetOf()) { parseAttachments(it).mapNotNull { a -> a.uri } }
-        ImageStore.clearGenerated(legacyAttachments)
+    /** Deletes the chosen generated files. Messages keep their references, which then show as missing. */
+    suspend fun deleteGeneratedMedia(paths: Set<String>): Int = withContext(Dispatchers.IO) {
+        paths.count { ImageStore.deleteGeneratedFile(it) }
     }
+
+    suspend fun clearGeneratedMedia(): Int = withContext(Dispatchers.IO) { ImageStore.clearGenerated() }
+
+    private fun canonicalKey(path: String): String = runCatching { java.io.File(path).canonicalPath }.getOrDefault(path)
 
     // Agents
     fun getAgents(): Flow<List<Agent>> = db.agentDao().getAllAgents()
@@ -881,3 +898,11 @@ class ChatRepository(
         createdAt = createdAt
     )
 }
+
+/** A generated image or video on disk, and the chats that still reference it. */
+data class GeneratedMediaItem(
+    val path: String,
+    val name: String,
+    val bytes: Long,
+    val chatIds: Set<String>
+)

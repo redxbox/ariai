@@ -22,6 +22,7 @@ import com.ariai.app.data.remote.GitHubRepositoryClient
 import com.ariai.app.data.remote.PublicUrlFetcher
 import com.ariai.app.data.remote.userResearchTargets
 import com.ariai.app.data.repository.ChatRepository
+import com.ariai.app.data.repository.GeneratedMediaItem
 import com.ariai.app.data.repository.AgentChatEvent
 import com.ariai.app.data.repository.WorkspaceRepository
 import kotlinx.coroutines.CoroutineStart
@@ -240,6 +241,30 @@ class AppViewModel(
 
     private val _generatedMediaBytes = MutableStateFlow(0L)
     val generatedMediaBytes = _generatedMediaBytes.asStateFlow()
+
+    private val _generatedMediaItems = MutableStateFlow<List<GeneratedMediaItem>>(emptyList())
+    val generatedMediaItems = _generatedMediaItems.asStateFlow()
+
+    /** Loaded when the storage screen opens, so sends do not scan every message. */
+    fun refreshGeneratedMediaItems() {
+        viewModelScope.launch {
+            runCatching { repository.generatedMediaItems() }
+                .onSuccess { _generatedMediaItems.value = it }
+                .onFailure { com.ariai.app.util.AppLog.warn(it, "generated media list") }
+            refreshGeneratedMediaBytes()
+        }
+    }
+
+    fun deleteGeneratedMedia(paths: Set<String>, onDone: () -> Unit) {
+        viewModelScope.launch {
+            runCatching { repository.deleteGeneratedMedia(paths) }
+                .onSuccess {
+                    refreshGeneratedMediaItems()
+                    onDone()
+                }
+                .onFailure { com.ariai.app.util.AppLog.warn(it, "delete generated media") }
+        }
+    }
 
     private suspend fun refreshGeneratedMediaBytes() {
         runCatching { repository.generatedMediaBytes() }
@@ -623,6 +648,7 @@ class AppViewModel(
             runCatching {
                 repository.clearGeneratedMedia()
                 _generatedMediaBytes.value = repository.generatedMediaBytes()
+                _generatedMediaItems.value = repository.generatedMediaItems()
             }.onSuccess { onDone() }
                 .onFailure { com.ariai.app.util.AppLog.warn(it, "clear generated media") }
         }

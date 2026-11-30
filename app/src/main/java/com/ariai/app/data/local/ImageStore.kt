@@ -56,20 +56,18 @@ object ImageStore {
         }
     }
 
-    /** Total generated-media size, excluding legacy attachment files still in this directory. */
-    fun generatedBytes(excludedPaths: Set<String> = emptySet()): Long {
-        val excluded = canonicalPaths(excludedPaths)
-        return generatedDir?.listFiles().orEmpty()
-            .filterNot { file -> runCatching { file.canonicalPath }.getOrNull()?.let(excluded::contains) == true }
-            .sumOf { it.length() }
-    }
+    /** Every file in the generated-media directory, including any legacy attachment copies stored there. */
+    fun generatedFiles(): List<File> = generatedDir?.listFiles().orEmpty().filter { it.isFile }
 
-    /** Deletes generated media only; paths still used as attachments are preserved. */
-    fun clearGenerated(excludedPaths: Set<String> = emptySet()): Int {
-        val excluded = canonicalPaths(excludedPaths)
-        val files = generatedDir?.listFiles().orEmpty()
-            .filterNot { file -> runCatching { file.canonicalPath }.getOrNull()?.let(excluded::contains) == true }
-        return files.count { it.delete() }
+    fun generatedBytes(): Long = generatedFiles().sumOf { it.length() }
+
+    /** Deletes every generated file. Attachment copies made by the attachment picker live in another directory. */
+    fun clearGenerated(): Int = generatedFiles().count { it.delete() }
+
+    /** Deletes one generated file, but only when it really lives in the generated-media directory. */
+    fun deleteGeneratedFile(path: String): Boolean {
+        val file = runCatching { File(path).canonicalFile }.getOrNull() ?: return false
+        return isInside(generatedDir, file) && file.delete()
     }
 
     private fun write(directory: File, name: String, bytes: ByteArray): File {
@@ -110,10 +108,6 @@ object ImageStore {
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
         "text/plain" -> "txt"
         else -> "bin"
-    }
-
-    private fun canonicalPaths(paths: Set<String>): Set<String> = paths.mapNotNullTo(mutableSetOf()) {
-        runCatching { File(it).canonicalPath }.getOrNull()
     }
 
     private fun isInside(directory: File?, file: File): Boolean {
