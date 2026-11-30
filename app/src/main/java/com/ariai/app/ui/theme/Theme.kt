@@ -81,13 +81,7 @@ fun AriAiTheme(
     val context = LocalContext.current
     val palette = if (darkTheme) DarkAriPalette else LightAriPalette
     // Wallpaper colours are never used: they can bring blue or green into the app.
-    val dynamicScheme = false
-    val baseScheme = when {
-        dynamicScheme && darkTheme -> dynamicDarkColorScheme(context)
-        dynamicScheme -> dynamicLightColorScheme(context)
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
-    }
+    val baseScheme = if (darkTheme) DarkColorScheme else LightColorScheme
     // AriAi keeps its icy neutral palette in every mode.
     val colorScheme = baseScheme.copy(
         background = palette.paper,
