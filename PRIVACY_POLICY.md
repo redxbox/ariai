@@ -2,7 +2,7 @@
 
 **Effective date: 5 November 2026**
 
-This policy describes the AriAi Android app ("AriAi"). It applies to the app distributed from Google Play and to data handled by the app. The policy is published at [github.com/redxbox/ariai](https://github.com/redxbox/ariai).
+This policy describes the AriAi Android app ("AriAi"). It applies to the app distributed through Google Play, Cafe Bazaar, Myket, and as a signed APK from the GitHub releases page, and to data handled by the app. The developer is Vahid Mehrabadi, Software Engineer; website: www.ariai.codes; contact: support@ariai.codes. The policy is published at [github.com/redxbox/ariai](https://github.com/redxbox/ariai).
 
 ## The short version
 
@@ -51,7 +51,7 @@ AriAi is a general-purpose tool and is not designed to collect information from 
 
 ## Changes and contact
 
-This policy may be updated when app behavior changes. The current version is published at the repository link above. For privacy questions or requests, use the [AriAi GitHub issue tracker](https://github.com/redxbox/ariai/issues). GitHub issues are public: do not include prompts, API keys, authentication values, personal information, or other confidential data in an issue.
+This policy may be updated when app behavior changes. The current version is published at the repository link above. For privacy questions or requests, email support@ariai.codes. You can also use the [AriAi GitHub issue tracker](https://github.com/redxbox/ariai/issues). GitHub issues are public: do not include prompts, API keys, authentication values, personal information, or other confidential data in an issue.
 
 ---
 
@@ -101,4 +101,4 @@ AriAi ابزاری عمومی است و برای گردآوری اطلاعات �
 
 ## تغییرات و تماس
 
-در صورت تغییر عملکرد برنامه ممکن است این سیاست به‌روزرسانی شود. نسخهٔ جاری در پیوند مخزن بالا منتشر می‌شود. برای پرسش یا درخواست مرتبط با حریم خصوصی از [بخش Issues مخزن AriAi](https://github.com/redxbox/ariai/issues) استفاده کنید. Issues عمومی هستند؛ پیام گفتگو، کلید API، اطلاعات احراز هویت، اطلاعات شخصی یا محتوای محرمانه را در آن‌ها منتشر نکنید.
+در صورت تغییر عملکرد برنامه ممکن است این سیاست به‌روزرسانی شود. نسخهٔ جاری در پیوند مخزن بالا منتشر می‌شود. برای پرسش یا درخواست مرتبط با حریم خصوصی به support@ariai.codes ایمیل بزنید یا از [بخش Issues مخزن AriAi](https://github.com/redxbox/ariai/issues) استفاده کنید. سازنده: وحید مهرابادی، مهندس نرم‌افزار؛ وب‌سایت: www.ariai.codes. Issues عمومی هستند؛ پیام گفتگو، کلید API، اطلاعات احراز هویت، اطلاعات شخصی یا محتوای محرمانه را در آن‌ها منتشر نکنید.
