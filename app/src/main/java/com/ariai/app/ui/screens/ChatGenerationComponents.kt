@@ -2,6 +2,7 @@ package com.ariai.app.ui.screens
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -19,9 +20,13 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -122,9 +127,10 @@ internal fun GenerationStatus(label: String, elapsedSeconds: Long, active: Boole
 }
 
 /**
- * Live status card while a reply is being generated: an animated "thinking /
- * searching" header with the elapsed time, plus every tool step executed so far,
- * all inside one frame.
+ * Live status card while a reply is being generated. Layout follows the agent
+ * card style: a small ink glyph and a shimmering status line with an elapsed
+ * clock on the right, then one indented step list with a thin rail. Active
+ * tool calls appear as a tinted chip, so the step being run stands out.
  */
 @Composable
 internal fun GenerationWorkCard(
@@ -136,49 +142,64 @@ internal fun GenerationWorkCard(
     val steps = updates.takeLast(8)
     val hiddenCount = updates.size - steps.size
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         color = AriCard,
-        border = BorderStroke(0.75.dp, AriLine.copy(alpha = 0.85f)),
+        border = BorderStroke(0.75.dp, AriLine.copy(alpha = 0.9f)),
         modifier = modifier
             .padding(start = 4.dp)
             .widthIn(max = 380.dp)
             .animateContentSize(tween(200, easing = FastOutSlowInEasing))
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
             ) {
-                PulsingWorkDot()
-                val statusText = if (elapsedSeconds > 0L) {
-                    "$label · ${formatGenerationDuration(elapsedSeconds)}"
-                } else {
-                    label
-                }
-                Text(
-                    statusText,
-                    color = Ink,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                AgentGlyph()
+                ShimmerStatusText(
+                    text = label,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("chat-generation-status-active")
                 )
+                if (elapsedSeconds > 0L) {
+                    Text(
+                        text = formatGenerationClock(elapsedSeconds),
+                        color = Muted,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        modifier = Modifier.testTag("chat-generation-elapsed")
+                    )
+                }
             }
             if (steps.isNotEmpty()) {
-                Column(
-                    modifier = Modifier.testTag("chat-tool-timeline"),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                Row(
+                    modifier = Modifier
+                        .testTag("chat-tool-timeline")
+                        .height(IntrinsicSize.Min)
                 ) {
-                    if (hiddenCount > 0) {
-                        Text("+$hiddenCount", color = Muted.copy(alpha = 0.7f), fontSize = 10.sp)
+                    Box(
+                        modifier = Modifier
+                            .padding(start = 10.dp, end = 1.dp)
+                            .width(1.dp)
+                            .fillMaxHeight()
+                            .background(AriLine)
+                    )
+                    Column(
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (hiddenCount > 0) {
+                            Text("+$hiddenCount", color = Muted.copy(alpha = 0.7f), fontSize = 10.sp)
+                        }
+                        steps.forEach { update -> GenerationWorkStep(update) }
                     }
-                    steps.forEach { update -> GenerationWorkStep(update) }
                 }
             }
         }
@@ -199,63 +220,131 @@ private fun GenerationWorkStep(update: ToolExecutionUpdate) {
         ToolExecutionPhase.CALLING -> "$label · ${tx("Calling tool")}"
         ToolExecutionPhase.RUNNING -> "$label · ${tx("Executing")}"
     }
+    val active = update.phase.isActive
     Row(
         modifier = Modifier.testTag("chat-tool-execution-step"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
         when (update.phase) {
-            ToolExecutionPhase.CALLING, ToolExecutionPhase.RUNNING -> CircularProgressIndicator(
-                modifier = Modifier.size(12.dp),
-                strokeWidth = 1.5.dp,
-                color = Accent
-            )
+            ToolExecutionPhase.CALLING, ToolExecutionPhase.RUNNING -> PulsingWorkDot()
             ToolExecutionPhase.COMPLETED -> Icon(
                 Icons.Default.Check,
                 contentDescription = null,
-                tint = Accent.copy(alpha = 0.85f),
-                modifier = Modifier.size(13.dp)
+                tint = Muted,
+                modifier = Modifier.size(12.dp)
             )
             ToolExecutionPhase.FAILED -> Icon(
                 Icons.Default.ErrorOutline,
                 contentDescription = null,
                 tint = Muted,
-                modifier = Modifier.size(13.dp)
+                modifier = Modifier.size(12.dp)
             )
             ToolExecutionPhase.CANCELLED -> Icon(
                 Icons.Default.Stop,
                 contentDescription = null,
                 tint = Muted,
-                modifier = Modifier.size(13.dp)
+                modifier = Modifier.size(12.dp)
             )
         }
         Text(
             statusText,
-            color = if (update.phase.isActive) Ink else Muted,
+            color = if (active) Ink else Muted,
             fontSize = 12.sp,
+            fontFamily = if (active) FontFamily.Monospace else null,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (active) AriTint else Color.Transparent)
+                .padding(horizontal = if (active) 8.dp else 0.dp, vertical = if (active) 4.dp else 0.dp)
         )
     }
 }
 
-/** Small breathing dot that signals an active generation without a heavy spinner. */
+/** Small ink square with a breathing dot: the agent mark used in the work card. */
+@Composable
+private fun AgentGlyph() {
+    val ink = AriInk
+    val paper = AriCard
+    val alpha = rememberPulseAlpha(0.45f, 1f)
+    Box(
+        modifier = Modifier
+            .size(22.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(ink),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(paper.copy(alpha = alpha))
+        )
+    }
+}
+
+/** Status line whose highlight sweeps across the text, like a live "working" label. */
+@Composable
+private fun ShimmerStatusText(text: String, modifier: Modifier = Modifier) {
+    val ink = AriInk
+    val muted = AriMuted
+    val transition = rememberInfiniteTransition(label = "generation-shimmer")
+    val progress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Restart),
+        label = "generation-shimmer-progress"
+    )
+    Text(
+        text = text,
+        modifier = modifier,
+        style = TextStyle(
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            brush = Brush.linearGradient(
+                colors = listOf(muted, ink, muted),
+                start = Offset(progress * 900f - 300f, 0f),
+                end = Offset(progress * 900f, 0f)
+            )
+        ),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+    )
+}
+
+/** Small breathing dot for an active step. */
 @Composable
 private fun PulsingWorkDot() {
+    val ink = AriInk
+    val alpha = rememberPulseAlpha(0.35f, 1f)
+    Box(
+        modifier = Modifier
+            .size(8.dp)
+            .clip(CircleShape)
+            .background(ink.copy(alpha = alpha))
+    )
+}
+
+@Composable
+private fun rememberPulseAlpha(from: Float, to: Float): Float {
     val transition = rememberInfiniteTransition(label = "generation-work-dot")
     val alpha by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
+        initialValue = from,
+        targetValue = to,
         animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
         label = "generation-work-dot-alpha"
     )
-    Box(
-        modifier = Modifier
-            .size(9.dp)
-            .clip(CircleShape)
-            .background(Accent.copy(alpha = alpha))
-    )
+    return alpha
+}
+
+/** Monospace-style mm:ss clock, digits follow the UI language. */
+private fun formatGenerationClock(totalSeconds: Long): String {
+    val numbers = NumberFormat.getIntegerInstance(Locale.forLanguageTag(UiLang.code))
+    val minutes = (totalSeconds / 60L).coerceAtMost(99L)
+    val seconds = totalSeconds % 60L
+    return "${numbers.format(minutes).padStart(2, '0')}:${numbers.format(seconds).padStart(2, '0')}"
 }
 
 private fun formatGenerationDuration(totalSeconds: Long): String {
