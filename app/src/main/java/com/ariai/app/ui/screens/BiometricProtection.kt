@@ -30,6 +30,7 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.ariai.app.ui.theme.AriOnAccent
 import com.ariai.app.ui.theme.AriAccent
 import com.ariai.app.ui.theme.AriInk
 import com.ariai.app.ui.theme.AriMuted
@@ -116,7 +117,7 @@ internal fun BiometricLockOverlay(
                 )
                 Spacer(Modifier.height(18.dp))
                 Button(onClick = onRetry, colors = ButtonDefaults.buttonColors(containerColor = AriAccent)) {
-                    Text(tx("Authenticate"), color = Color.White)
+                    Text(tx("Authenticate"), color = AriOnAccent)
                 }
                 TextButton(onClick = onCancel) { Text(tx("Go back"), color = AriAccent) }
             }

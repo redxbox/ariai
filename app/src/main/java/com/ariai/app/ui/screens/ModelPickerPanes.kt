@@ -940,7 +940,7 @@ internal fun ConnectionStatus(result: ConnectionResult, modifier: Modifier = Mod
             modifier = modifier,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
-            color = AriAccentGreen,
+            color = AriAccent,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

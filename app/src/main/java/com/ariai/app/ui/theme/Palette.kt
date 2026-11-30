@@ -4,9 +4,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 
-/** Neutral surfaces and text. Light and dark sets are switched by [AriAiTheme]. */
+/** Icy neutral surfaces and text. Light and dark sets are switched by [AriAiTheme]. */
 data class AriPalette(
     val paper: Color,
     val card: Color,
@@ -14,29 +13,31 @@ data class AriPalette(
     val muted: Color,
     val line: Color,
     val tint: Color,
-    val fold: Color
+    val fold: Color,
+    val onAccent: Color
 )
 
 val LightAriPalette = AriPalette(
-    // Neutral light surfaces, text and dividers sampled from the Mi Mover reference.
-    paper = Color(0xFFFBFBFB),
-    card = Color(0xFFFFFFFF),
-    ink = AriMenuInk,
-    muted = Color(0xFF757575),
-    line = Color(0xFFDFE1E0),
-    // Keep selected surfaces quiet: this is a 10% blend of the sampled mint over sampled paper.
-    tint = AriMenuMintStart.copy(alpha = 0.10f).compositeOver(Color(0xFFFBFBFB)),
-    fold = Color(0xFFDFE1E0)
+    // Icy white page and cards, near-black ink, cool grey dividers.
+    paper = Color(0xFFF3F7F9),
+    card = Color(0xFFFAFCFD),
+    ink = Color(0xFF12181C),
+    muted = Color(0xFF66727A),
+    line = Color(0xFFD5DEE4),
+    tint = Color(0xFFE7EDF1),
+    fold = Color(0xFFD5DEE4),
+    onAccent = Color(0xFFFAFCFD)
 )
 
 val DarkAriPalette = AriPalette(
-    paper = Color(0xFF11191B),
-    card = Color(0xFF192426),
-    ink = Color(0xFFF1F5F3),
-    muted = Color(0xFFA2ADAB),
-    line = Color(0xFF303D3E),
-    tint = Color(0xFF203437),
-    fold = Color(0xFF324548)
+    paper = Color(0xFF0E1215),
+    card = Color(0xFF161C20),
+    ink = Color(0xFFEDF3F7),
+    muted = Color(0xFF97A4AD),
+    line = Color(0xFF2A3339),
+    tint = Color(0xFF1E262B),
+    fold = Color(0xFF313D44),
+    onAccent = Color(0xFF0E1215)
 )
 
 val LocalAriPalette = staticCompositionLocalOf { LightAriPalette }

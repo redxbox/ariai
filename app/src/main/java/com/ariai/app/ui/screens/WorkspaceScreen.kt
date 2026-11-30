@@ -78,6 +78,7 @@ import com.ariai.app.data.models.WorkspaceFile
 import com.ariai.app.data.repository.WorkspaceArchive
 import com.ariai.app.data.repository.executeWorkspaceConsole
 import com.ariai.app.data.repository.renderStaticHtmlPreview
+import com.ariai.app.ui.theme.AriOnAccent
 import com.ariai.app.ui.theme.AriAccent
 import com.ariai.app.ui.theme.AriCard
 import com.ariai.app.ui.theme.AriInk
@@ -275,7 +276,7 @@ fun WorkspaceScreen(
                                     }
                                 },
                                 enabled = draft != savedDraft,
-                                colors = ButtonDefaults.buttonColors(containerColor = AriAccent, contentColor = Color.White)
+                                colors = ButtonDefaults.buttonColors(containerColor = AriAccent, contentColor = AriOnAccent)
                             ) { Text(tx("Save file")) }
                             if (notice.isNotBlank()) Text(notice, color = AriMuted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             else if (draft == savedDraft) Text(tx("Saved"), color = AriMuted, fontSize = 12.sp)
@@ -339,7 +340,7 @@ fun WorkspaceScreen(
                                 consoleOutput = runWorkspaceCommand(consoleCommand, files, consoleOutput)
                                 consoleCommand = ""
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = AriAccent, contentColor = Color.White)
+                            colors = ButtonDefaults.buttonColors(containerColor = AriAccent, contentColor = AriOnAccent)
                         ) { Text(tx("Run")) }
                     }
                 }
@@ -502,7 +503,7 @@ private fun EmptyWorkspace(onCreate: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         Text(tx("Create an HTML, CSS, or text file to begin."), color = AriMuted, fontSize = 13.sp)
         Spacer(Modifier.height(14.dp))
-        Button(onClick = onCreate, colors = ButtonDefaults.buttonColors(containerColor = AriAccent, contentColor = Color.White)) {
+        Button(onClick = onCreate, colors = ButtonDefaults.buttonColors(containerColor = AriAccent, contentColor = AriOnAccent)) {
             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
             Text(tx("New file"))

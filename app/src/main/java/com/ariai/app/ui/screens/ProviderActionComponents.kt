@@ -37,7 +37,7 @@ internal fun ProviderActionBar(
 ) {
     val saveEnabled = canSave && !fetching
     val testEnabled = !checkingConnection && !fetching
-    val graphite = Color(0xFF464850)
+    val graphite = Color(0xFF3F4549)
     val brandAccent = MaterialTheme.colorScheme.primary
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
 
@@ -68,7 +68,7 @@ internal fun ProviderActionBar(
                 shape = RoundedCornerShape(22.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = graphite,
-                    contentColor = Color.White,
+                    contentColor = AriOnAccent,
                     disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                     disabledContentColor = muted
                 ),
@@ -204,7 +204,7 @@ internal fun ProviderConnectionDialog(
                             }
                             current is ConnectionResult.Ok -> Surface(
                                 shape = RoundedCornerShape(18.dp),
-                                color = AriAccentGreenSoft,
+                                color = AriAccentSoft,
                                 modifier = Modifier.fillMaxWidth().testTag("provider-connection-result")
                             ) {
                                 Row(
@@ -212,11 +212,11 @@ internal fun ProviderConnectionDialog(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(11.dp)
                                 ) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = AriAccentGreen, modifier = Modifier.size(23.dp))
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = AriAccent, modifier = Modifier.size(23.dp))
                                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Text(
                                             "${tx("Connected")} · ${current.models} ${tx("models")}",
-                                            color = AriAccentGreen,
+                                            color = AriAccent,
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 14.sp,
                                             maxLines = 1,

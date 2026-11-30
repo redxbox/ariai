@@ -88,7 +88,7 @@ private fun ProviderBrandMarkContent(
                 ProviderMarkKind.GEMINI -> Surface(
                     modifier = Modifier.fillMaxSize().padding(3.dp),
                     shape = CircleShape,
-                    color = Color(0xFFF0F3FF),
+                    color = Color(0xFFF1F4F6),
                     tonalElevation = 0.dp
                 ) {}
                 else -> Unit
@@ -143,7 +143,7 @@ private fun GeminiSparkleMark(iconSize: Dp) {
         drawPath(
             sparkle,
             Brush.linearGradient(
-                colors = listOf(Color(0xFF4285F4), Color(0xFF7B61FF), Color(0xFFB95FFF), Color(0xFF4285F4)),
+                colors = listOf(Color(0xFF2F363B), Color(0xFF6A7379), Color(0xFF12181C), Color(0xFF2F363B)),
                 start = androidx.compose.ui.geometry.Offset(0f, h),
                 end = androidx.compose.ui.geometry.Offset(w, 0f)
             )
@@ -278,12 +278,12 @@ private fun SpectrumSparkle(iconSize: Dp) {
             sparkle,
             Brush.sweepGradient(
                 colors = listOf(
-                    Color(0xFF4285F4),
-                    Color(0xFF8A59D1),
-                    Color(0xFFE74A7B),
-                    Color(0xFFFFA53B),
-                    Color(0xFF34A853),
-                    Color(0xFF4285F4)
+                    Color(0xFF2F363B),
+                    Color(0xFF6A7379),
+                    Color(0xFF12181C),
+                    Color(0xFF8A949B),
+                    Color(0xFF4B555C),
+                    Color(0xFF2F363B)
                 ),
                 center = androidx.compose.ui.geometry.Offset(cx, cy)
             )
@@ -295,8 +295,8 @@ fun providerBrandColor(provider: Provider?): Color = providerBrandColor(provider
 
 private fun providerBrandColor(type: ProviderType?, name: String?): Color = when {
     type == null -> AriAccent
-    name?.contains("deepseek", ignoreCase = true) == true -> Color(0xFF5786FE)
-    name?.contains("openrouter", ignoreCase = true) == true -> Color(0xFF94A3B8)
+    name?.contains("deepseek", ignoreCase = true) == true -> Color(0xFF2F363B)
+    name?.contains("openrouter", ignoreCase = true) == true -> Color(0xFF7A848B)
     type == ProviderType.OPENAI || name?.contains("openai", ignoreCase = true) == true -> AriOpenAI
     type == ProviderType.GEMINI || name?.contains("gemini", ignoreCase = true) == true -> AriGemini
     type == ProviderType.ANTHROPIC || name?.contains("anthropic", ignoreCase = true) == true -> AriAnthropic

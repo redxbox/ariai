@@ -143,7 +143,7 @@ internal fun EditImageDialog(
                                 dstOffset = IntOffset.Zero,
                                 dstSize = IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1))
                             )
-                            val overlayColor = Color(0xAA1AB2B3)
+                            val overlayColor = Color(0xAA0E1215)
                             val widthPx = with(density) { brushWidthDp.dp.toPx() }
                             (strokes + listOf(activeStroke)).filter { it.isNotEmpty() }.forEach { points ->
                                 if (points.size == 1) {

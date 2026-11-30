@@ -55,8 +55,8 @@ internal val providerPresets = listOf(
     ProviderPreset("Gemini", ProviderType.GEMINI, "https://generativelanguage.googleapis.com/v1beta", AriGemini),
     ProviderPreset("Anthropic", ProviderType.ANTHROPIC, "https://api.anthropic.com/v1", AriAnthropic),
     ProviderPreset("Ollama", ProviderType.OLLAMA, "http://localhost:11434/v1", AriOllama),
-    ProviderPreset("DeepSeek", ProviderType.OPENAI_COMPATIBLE, "https://api.deepseek.com", Color(0xFF5786FE)),
-    ProviderPreset("OpenRouter", ProviderType.OPENAI_COMPATIBLE, "https://openrouter.ai/api/v1", Color(0xFF94A3B8)),
+    ProviderPreset("DeepSeek", ProviderType.OPENAI_COMPATIBLE, "https://api.deepseek.com", Color(0xFF2F363B)),
+    ProviderPreset("OpenRouter", ProviderType.OPENAI_COMPATIBLE, "https://openrouter.ai/api/v1", Color(0xFF7A848B)),
     ProviderPreset("Custom", ProviderType.OPENAI_COMPATIBLE, "", AriCustom)
 )
 
@@ -918,7 +918,7 @@ private fun AddModelSheet(
                     onClick = { submitModel() },
                     enabled = modelId.isNotBlank() && bodyValid,
                     shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AriAccent, contentColor = Color.White),
+                    colors = ButtonDefaults.buttonColors(containerColor = AriAccent, contentColor = AriOnAccent),
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) { Text(tx("Add"), fontWeight = FontWeight.SemiBold) }
             }
@@ -1076,7 +1076,7 @@ private fun ProviderEditHeader(
                 checked = enabled,
                 onCheckedChange = onToggle,
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
+                    checkedThumbColor = AriOnAccent,
                     checkedTrackColor = AriMuted,
                     checkedBorderColor = AriMuted,
                     uncheckedThumbColor = AriMuted,

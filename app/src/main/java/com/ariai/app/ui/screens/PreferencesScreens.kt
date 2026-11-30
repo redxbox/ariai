@@ -116,15 +116,6 @@ fun PreferencesScreen(
                             FilterChip(selected = theme == key, onClick = { onThemeChange(key) }, label = { Text(label) }, colors = menuChipColors, modifier = Modifier.weight(1f))
                         }
                     }
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                        HorizontalDivider(color = AriLine.copy(alpha = 0.65f))
-                        SwitchRow(
-                            title = tx("Dynamic colors"),
-                            subtitle = tx("Use colors from your wallpaper while keeping AriAi's paper surfaces."),
-                            checked = dynamicColor,
-                            onChange = onDynamicColorChange
-                        )
-                    }
                 }
             }
 

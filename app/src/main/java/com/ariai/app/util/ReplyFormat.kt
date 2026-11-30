@@ -35,7 +35,7 @@ private val ruleLine = Regex("""^(-{3,}|\*{3,}|_{3,})$""")
 private val bulletPrefix = Regex("""^[-*+]\s+""")
 private val numberedPrefix = Regex("""^([\p{Nd}]+)[.)]\s+""")
 private val headingPrefix = Regex("""^(#{1,6})\s*(.*)$""")
-private val linkColor = Color(0xFF2563EB)
+private val linkColor = Color(0xFF3A444B)
 private const val URL_TRAILING_PUNCTUATION = ".,;:!?،؛؟…"
 
 private val localMathDelimiter = Regex(

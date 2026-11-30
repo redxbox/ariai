@@ -51,9 +51,10 @@ internal fun LocalMarkdownRenderer(
         onDispose { webView.disposeRenderer() }
     }
 
+    val linkColor = AriAccent
     androidx.compose.ui.viewinterop.AndroidView(
         factory = { webView },
-        update = { view -> view.render(markdown, color, AriAccent, fontSizeSp) },
+        update = { view -> view.render(markdown, color, linkColor, fontSizeSp) },
         modifier = modifier.fillMaxWidth().height(contentHeightDp.dp)
     )
 }

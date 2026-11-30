@@ -398,7 +398,7 @@ private fun SearchModeTab(
         label = "search-mode-background"
     )
     val contentColor by animateColorAsState(
-        targetValue = if (selected) Color.White else Ink.copy(alpha = 0.68f),
+        targetValue = if (selected) AriOnAccent else Ink.copy(alpha = 0.68f),
         animationSpec = androidx.compose.animation.core.tween(durationMillis = 190),
         label = "search-mode-content"
     )
@@ -619,7 +619,7 @@ private fun SearchServiceMark(provider: String, size: androidx.compose.ui.unit.D
     Surface(
         modifier = Modifier.size(size),
         shape = CircleShape,
-        color = if (isBing) Color(0xFF1473E6) else Color(0xFFFB542B),
+        color = if (isBing) Color(0xFF3A444B) else Color(0xFF6A7379),
         tonalElevation = 0.dp
     ) {
         Box(contentAlignment = Alignment.Center) {

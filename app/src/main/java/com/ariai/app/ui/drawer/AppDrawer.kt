@@ -129,7 +129,7 @@ fun ColumnScope.AppDrawerContent(
                 .background(Brush.linearGradient(listOf(AriMenuMintStart, AriMenuBlueStart))),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(21.dp))
+            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = AriMenuInk, modifier = Modifier.size(21.dp))
         }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text("AriAi", color = Ink, fontWeight = FontWeight.Bold, fontSize = 19.sp)
@@ -164,7 +164,7 @@ fun ColumnScope.AppDrawerContent(
                 Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(DrawerBlueBrush),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.Search, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                Icon(Icons.Default.Search, contentDescription = null, tint = AriMenuInk, modifier = Modifier.size(17.dp))
             }
         },
         textStyle = LocalTextStyle.current.copy(textAlign = TextAlign.Start, textDirection = TextDirection.ContentOrLtr),

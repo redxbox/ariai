@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ariai.app.ui.theme.AriOnAccent
 import com.ariai.app.ui.theme.AriAccent
 import com.ariai.app.ui.theme.AriCard
 import com.ariai.app.ui.theme.AriInk
@@ -122,7 +123,7 @@ fun QuickParametersSheet(
                         onSave(temperatureValue.coerceIn(0f, 2f), topPValue.coerceIn(0f, 1f), promptValue.trim().takeIf { it.isNotEmpty() })
                     },
                     modifier = Modifier.weight(1f).testTag("quick-parameters-save"),
-                    colors = ButtonDefaults.buttonColors(containerColor = AriAccent, contentColor = Color.White)
+                    colors = ButtonDefaults.buttonColors(containerColor = AriAccent, contentColor = AriOnAccent)
                 ) { Text(tx("Save settings")) }
             }
         }

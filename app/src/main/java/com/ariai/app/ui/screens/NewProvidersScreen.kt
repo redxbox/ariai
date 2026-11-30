@@ -73,8 +73,8 @@ fun providerTypeLabel(type: ProviderType): String = when (type) {
 
 /** Each provider has a matching brand tint where a known brand can be identified. */
 fun providerBrandColor(type: ProviderType, name: String? = null): Color = when {
-    name?.contains("deepseek", ignoreCase = true) == true -> Color(0xFF5786FE)
-    name?.contains("openrouter", ignoreCase = true) == true -> Color(0xFF94A3B8)
+    name?.contains("deepseek", ignoreCase = true) == true -> Color(0xFF2F363B)
+    name?.contains("openrouter", ignoreCase = true) == true -> Color(0xFF7A848B)
     else -> when (type) {
         ProviderType.OPENAI -> AriOpenAI
         ProviderType.GEMINI -> AriGemini
