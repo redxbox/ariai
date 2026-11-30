@@ -294,7 +294,7 @@ private fun SpectrumSparkle(iconSize: Dp) {
 fun providerBrandColor(provider: Provider?): Color = providerBrandColor(provider?.type, provider?.name)
 
 private fun providerBrandColor(type: ProviderType?, name: String?): Color = when {
-    type == null -> AriAccent
+    type == null -> AriCustom
     name?.contains("deepseek", ignoreCase = true) == true -> Color(0xFF2F363B)
     name?.contains("openrouter", ignoreCase = true) == true -> Color(0xFF7A848B)
     type == ProviderType.OPENAI || name?.contains("openai", ignoreCase = true) == true -> AriOpenAI
