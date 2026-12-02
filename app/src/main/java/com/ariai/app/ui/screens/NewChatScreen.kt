@@ -155,8 +155,18 @@ fun NewChatScreen(
         }
     }
     DisposableEffect(recognizer) { onDispose { recognizer?.destroy() } }
-    fun startListening() {
-        val engine = recognizer ?: return
+    val standardRecognizer = remember(voiceContext) {
+        if (android.speech.SpeechRecognizer.isRecognitionAvailable(voiceContext)) {
+            android.speech.SpeechRecognizer.createSpeechRecognizer(voiceContext)
+        } else {
+            null
+        }
+    }
+    DisposableEffect(standardRecognizer) { onDispose { standardRecognizer?.destroy() } }
+    var activeRecognizer by remember { mutableStateOf<android.speech.SpeechRecognizer?>(null) }
+    fun startListening(useStandard: Boolean = false) {
+        val engine = (if (useStandard) standardRecognizer else recognizer) ?: return
+        activeRecognizer = engine
         // Text already typed stays; spoken text is added after it, and partial results update it live.
         val baseText = inputText.trim()
         fun showSpoken(spoken: String) {
@@ -173,6 +183,11 @@ fun NewChatScreen(
                 if (spoken.isNotBlank()) showSpoken(spoken)
             }
             override fun onError(error: Int) {
+                // The on-device engine may lack the language pack; retry once with the standard recognizer.
+                if ((error == 12 || error == 13) && !useStandard && standardRecognizer != null) {
+                    startListening(useStandard = true)
+                    return
+                }
                 listening = false
                 // Any text heard so far is already in the box. Tell the user why it stopped.
                 val reason = when (error) {
@@ -202,10 +217,6 @@ fun NewChatScreen(
         val recognitionIntent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, preferredSpeechLanguage)
-            putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            // The default silence window ends a session at the first short pause; allow longer pauses.
-            putExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
-            putExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
 
             // The UI can be English while the spoken language is Persian. Let Android 14+ switch
             // between both supported languages instead of forcing the recognizer to transcribe English.
@@ -995,7 +1006,7 @@ fun NewChatScreen(
                 listening = listening,
                 onToggleListening = {
                     if (listening) {
-                        recognizer?.stopListening()
+                        activeRecognizer?.stopListening()
                         listening = false
                     } else {
                         requestVoiceInput()
