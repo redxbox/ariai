@@ -45,6 +45,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -809,14 +811,22 @@ fun NewChatScreen(
         )
     }
 
+    // One continuous backdrop: page colour at the top fading smoothly into icy blue at the bottom.
+    val chatBackdrop = Brush.verticalGradient(
+        colorStops = arrayOf(
+            0f to PageBg,
+            0.45f to PageBg,
+            1f to AriAccentSoft.copy(alpha = 0.6f).compositeOver(PageBg)
+        )
+    )
     Scaffold(
-        containerColor = PageBg,
+        containerColor = Color.Transparent,
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        modifier = modifier,
+        modifier = modifier.background(chatBackdrop),
         topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(PageBg)) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = PageBg),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                     navigationIcon = {
                         IconButton(onClick = onOpenDrawer) {
                             Icon(painterResource(R.drawable.ic_menu_staggered), contentDescription = tx("Open menu"), tint = Ink)

@@ -28,7 +28,7 @@ val LightAriPalette = AriPalette(
     tint = Color(0xFFEEF2F4),
     fold = Color(0xFFDCE2E6),
     onAccent = Color(0xFFFFFFFF),
-    icy = Color(0xFFCDEAF5)
+    icy = Color(0xFF9DD2FE)
 )
 
 val DarkAriPalette = AriPalette(
@@ -40,7 +40,7 @@ val DarkAriPalette = AriPalette(
     tint = Color(0xFF1E262B),
     fold = Color(0xFF313D44),
     onAccent = Color(0xFF0E1215),
-    icy = Color(0xFF1A3440)
+    icy = Color(0xFF1E4262)
 )
 
 val LocalAriPalette = staticCompositionLocalOf { LightAriPalette }

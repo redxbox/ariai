@@ -57,7 +57,7 @@ internal fun ChatComposerBar(
     activeAgent: Agent?
 ) {
     Column(
-        modifier = Modifier.fillMaxWidth().background(PageBg).navigationBarsPadding().imePadding()
+        modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding()
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {

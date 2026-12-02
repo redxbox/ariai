@@ -12,10 +12,10 @@ val AriAccentSoft: Color @Composable @ReadOnlyComposable get() = LocalAriPalette
 val AriOnAccent: Color @Composable @ReadOnlyComposable get() = LocalAriPalette.current.onAccent
 
 // Menu badges and the drawer header use icy grey stops (no hue), with dark ink on top.
-val AriMenuMintStart = Color(0xFFBFE3F0)
-val AriMenuMintEnd = Color(0xFFB0DCEB)
-val AriMenuBlueStart = Color(0xFFBFE3F0)
-val AriMenuBlueEnd = Color(0xFFB0DCEB)
+val AriMenuMintStart = Color(0xFF9DD2FE)
+val AriMenuMintEnd = Color(0xFF9DD2FE)
+val AriMenuBlueStart = Color(0xFF9DD2FE)
+val AriMenuBlueEnd = Color(0xFF9DD2FE)
 val AriMenuInk = Color(0xFF12181C)
 
 val AriError = Color(0xFFAD4A42)
