@@ -157,21 +157,39 @@ fun NewChatScreen(
     DisposableEffect(recognizer) { onDispose { recognizer?.destroy() } }
     fun startListening() {
         val engine = recognizer ?: return
+        // Text already typed stays; spoken text is added after it, and partial results update it live.
+        val baseText = inputText.trim()
+        fun showSpoken(spoken: String) {
+            inputText = listOf(baseText, spoken.trim()).filter { it.isNotEmpty() }.joinToString(" ")
+        }
         engine.setRecognitionListener(object : android.speech.RecognitionListener {
             override fun onResults(results: android.os.Bundle?) {
                 val spoken = results?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                if (spoken.isNotBlank()) {
-                    inputText = listOf(inputText.trim(), spoken.trim()).filter { it.isNotEmpty() }.joinToString(" ")
-                }
+                if (spoken.isNotBlank()) showSpoken(spoken)
                 listening = false
             }
-            override fun onError(error: Int) { listening = false }
+            override fun onPartialResults(partialResults: android.os.Bundle?) {
+                val spoken = partialResults?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                if (spoken.isNotBlank()) showSpoken(spoken)
+            }
+            override fun onError(error: Int) {
+                listening = false
+                // Any text heard so far is already in the box. Tell the user why it stopped.
+                val reason = when (error) {
+                    6, 7 -> "No speech was heard. Tap the mic and try again."
+                    1, 2, 4 -> "Voice input needs an internet connection on this device."
+                    8 -> "The speech recognizer is busy. Try again in a moment."
+                    9 -> "Microphone permission is needed for voice input."
+                    12, 13 -> "This speech language is not installed on this device."
+                    else -> "Voice input stopped. Try again."
+                }
+                android.widget.Toast.makeText(voiceContext, tx(reason), android.widget.Toast.LENGTH_LONG).show()
+            }
             override fun onReadyForSpeech(params: android.os.Bundle?) {}
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
-            override fun onPartialResults(partialResults: android.os.Bundle?) {}
             override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
         })
         val preferredSpeechLanguage = if (
@@ -184,6 +202,10 @@ fun NewChatScreen(
         val recognitionIntent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, preferredSpeechLanguage)
+            putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            // The default silence window ends a session at the first short pause; allow longer pauses.
+            putExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
+            putExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
 
             // The UI can be English while the spoken language is Persian. Let Android 14+ switch
             // between both supported languages instead of forcing the recognizer to transcribe English.

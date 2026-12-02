@@ -619,7 +619,7 @@ private fun SearchServiceMark(provider: String, size: androidx.compose.ui.unit.D
     Surface(
         modifier = Modifier.size(size),
         shape = CircleShape,
-        color = if (isBing) Color(0xFF3A444B) else Color(0xFF6A7379),
+        color = if (isBing) Color(0xFF1473E6) else Color(0xFFFB542B),
         tonalElevation = 0.dp
     ) {
         Box(contentAlignment = Alignment.Center) {

@@ -19,14 +19,14 @@ data class AriPalette(
 
 val LightAriPalette = AriPalette(
     // Icy white page and cards, near-black ink, cool grey dividers.
-    paper = Color(0xFFF3F7F9),
-    card = Color(0xFFFAFCFD),
+    paper = Color(0xFFF6F8F9),
+    card = Color(0xFFFFFFFF),
     ink = Color(0xFF12181C),
     muted = Color(0xFF66727A),
-    line = Color(0xFFD5DEE4),
-    tint = Color(0xFFE7EDF1),
-    fold = Color(0xFFD5DEE4),
-    onAccent = Color(0xFFFAFCFD)
+    line = Color(0xFFDCE2E6),
+    tint = Color(0xFFEEF2F4),
+    fold = Color(0xFFDCE2E6),
+    onAccent = Color(0xFFFFFFFF)
 )
 
 val DarkAriPalette = AriPalette(
