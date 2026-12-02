@@ -14,19 +14,21 @@ data class AriPalette(
     val line: Color,
     val tint: Color,
     val fold: Color,
-    val onAccent: Color
+    val onAccent: Color,
+    val icy: Color
 )
 
 val LightAriPalette = AriPalette(
     // Icy white page and cards, near-black ink, cool grey dividers.
-    paper = Color(0xFFF6F8F9),
+    paper = Color(0xFFF7F5FB),
     card = Color(0xFFFFFFFF),
     ink = Color(0xFF12181C),
     muted = Color(0xFF66727A),
     line = Color(0xFFDCE2E6),
     tint = Color(0xFFEEF2F4),
     fold = Color(0xFFDCE2E6),
-    onAccent = Color(0xFFFFFFFF)
+    onAccent = Color(0xFFFFFFFF),
+    icy = Color(0xFFCDEAF5)
 )
 
 val DarkAriPalette = AriPalette(
@@ -37,7 +39,8 @@ val DarkAriPalette = AriPalette(
     line = Color(0xFF2A3339),
     tint = Color(0xFF1E262B),
     fold = Color(0xFF313D44),
-    onAccent = Color(0xFF0E1215)
+    onAccent = Color(0xFF0E1215),
+    icy = Color(0xFF1A3440)
 )
 
 val LocalAriPalette = staticCompositionLocalOf { LightAriPalette }
@@ -50,3 +53,4 @@ val AriMuted: Color @Composable @ReadOnlyComposable get() = LocalAriPalette.curr
 val AriLine: Color @Composable @ReadOnlyComposable get() = LocalAriPalette.current.line
 val AriFold: Color @Composable @ReadOnlyComposable get() = LocalAriPalette.current.fold
 val AriTint: Color @Composable @ReadOnlyComposable get() = LocalAriPalette.current.tint
+val AriIcy: Color @Composable @ReadOnlyComposable get() = LocalAriPalette.current.icy
