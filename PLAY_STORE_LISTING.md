@@ -1,6 +1,6 @@
 # Google Play listing draft
 
-Draft for AriAi 2.3.0. Confirm product name, publisher/contact details, content rating, target audience, and every claim against the final release before publishing. This copy does not replace the Play Console Data Safety form or the [privacy policy](PRIVACY_POLICY.md).
+Draft for AriAi 2.3.2. Confirm product name, publisher/contact details, content rating, target audience, and every claim against the final release before publishing. This copy does not replace the Play Console Data Safety form or the [privacy policy](PRIVACY_POLICY.md).
 
 ## English (United States)
 
@@ -70,7 +70,9 @@ Draft for AriAi 2.3.0. Confirm product name, publisher/contact details, content 
 
 - **512×512 app icon:** `assets/ariai-play-store-icon-512.png` exists. Check final icon against current Play image/safe-zone rules.
 - **Phone screenshots:** not present as store-ready files in `assets/`. Capture real, current API 36 screens from the release build; do not use mock feature claims.
-- **Feature graphic (1024×500):** not present. Create and review a branded graphic before the Play listing is submitted.
+- **Feature graphic (1024×500):** `assets/ariai-play-feature-graphic-1024x500.png` is created from the app logo. Review it in the store preview before submitting.
 - **Privacy policy URL:** `https://github.com/redxbox/ariai/blob/main/PRIVACY_POLICY.md` after the file is merged to the public default branch.
-- **Support contact:** the repository issue tracker is currently the project contact; add the publisher's support email in Play Console if required. Do not publish a private email or credentials in the repository without approval.
+- **Developer:** وحید مهرابادی — مهندس نرم‌افزار (Software engineer).
+- **Support email:** support@ariai.codes (also shown in the app's About screen).
+- **Support contact:** the repository issue tracker is also available. Do not publish a private email or credentials in the repository without approval.
 - **Play Console:** complete content rating, target audience, app access, Data Safety, and store listing declarations for the exact signed AAB. Declare no ads only if that remains true in the submitted build.

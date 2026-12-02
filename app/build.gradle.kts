@@ -43,8 +43,8 @@ android {
         applicationId = "com.ariai.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "2.3.1-stable"
+        versionCode = 7
+        versionName = "2.3.2-stable"
         manifestPlaceholders["appAuthRedirectScheme"] = "com.ariai.app"
         buildConfigField("String", "STORE", "\"$ariaiStore\"")
         buildConfigField("String", "STORE_PACKAGE", "\"$storePackage\"")

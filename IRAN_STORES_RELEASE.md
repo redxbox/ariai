@@ -6,13 +6,13 @@
 
 - شناسه‌ی برنامه (applicationId): `com.ariai.app`
 - حداقل اندروید: 8.0 (API 26)، هدف: API 36
-- نسخه‌ی پیشنهادی برای اولین انتشار: `versionName = 2.3.0-stable`، `versionCode = 5`
+- نسخه‌ی پیشنهادی برای اولین انتشار: `versionName = 2.3.2-stable`، `versionCode = 7`
 - برای هر آپلود بعدی در بازار یا مایکت، `versionCode` باید بیشتر شود.
 - گوگل پلی‌سرویس و Firebase در برنامه استفاده نشده‌اند.
 
 ## ۲. فایل خروجی
 
-- فایل APK امضاشده از workflow «Release APK and Signed AAB» (با tag مثل `v2.3.0-stable`) ساخته می‌شود.
+- فایل APK امضاشده از workflow «Release APK and Signed AAB» (با tag مثل `v2.3.2-stable`) ساخته می‌شود.
 - برای بازار و مایکت فایل `.apk` لازم است. فایل `.aab` فقط برای Google Play است.
 - امضای APK باید با کلید انتشار ثابت باشد. اگر کلید عوض شود، به‌روزرسانی روی کاربران قبلی نصب نمی‌شود.
 
