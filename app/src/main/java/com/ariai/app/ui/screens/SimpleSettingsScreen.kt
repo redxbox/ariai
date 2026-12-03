@@ -1,5 +1,6 @@
 package com.ariai.app.ui.screens
 
+import androidx.compose.material.icons.filled.BarChart
 import com.ariai.app.BuildConfig
 import com.ariai.app.util.tx
 
@@ -42,6 +43,7 @@ fun SimpleSettingsScreen(
     onSearchClick: () -> Unit = {},
     onSearchServiceClick: () -> Unit = {},
     onStorageClick: () -> Unit = {},
+    onStatisticsClick: () -> Unit = {},
     onDefaultModelClick: () -> Unit = {},
     onPreferencesClick: () -> Unit = {},
     defaultModelName: String = tx("Not chosen"),
@@ -84,6 +86,15 @@ fun SimpleSettingsScreen(
                             title = tx("Preferences"),
                             subtitle = tx("Appearance, language and chat settings"),
                             onClick = onPreferencesClick
+                        )
+                        HorizontalDivider(color = AriLine.copy(alpha = 0.65f))
+                        SimpleRow(
+                            icon = Icons.Default.BarChart,
+                            tint = AriTileBlueInk,
+                            iconBackground = AriTileBlue,
+                            title = tx("Statistics"),
+                            subtitle = tx("Chats, tokens and activity"),
+                            onClick = onStatisticsClick
                         )
                     }
                 }

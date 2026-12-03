@@ -1,4 +1,5 @@
 package com.ariai.app.ui.screens
+import androidx.compose.material.icons.filled.History
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -167,6 +168,7 @@ internal fun ModelDetailsPane(
     groups: List<PickerModelGroup>,
     favorites: Set<String>,
     favoriteEntries: List<PickerModelEntry>,
+    recentEntries: List<PickerModelEntry> = emptyList(),
     favoritesExpanded: Boolean,
     onFavoritesExpandedChange: (Boolean) -> Unit,
     selectedProviderId: String?,
@@ -344,6 +346,27 @@ internal fun ModelDetailsPane(
                                 onClick = { onFavoritesExpandedChange(!favoritesExpanded) }
                             )
                         }
+                    }
+                }
+
+                if (isAllModels && query.isBlank() && recentEntries.isNotEmpty()) {
+                    item(key = "group:recent") {
+                        PickerGroupHeader(
+                            title = tx("Recently used"),
+                            count = recentEntries.size,
+                            mark = PickerGroupMark.RECENT,
+                            expanded = true,
+                            onClick = {}
+                        )
+                    }
+                    items(recentEntries, key = { "recent:${it.provider.id}:${it.model.id}" }) { entry ->
+                        PickerModelRow(
+                            entry = entry,
+                            selected = isSelectedModel(entry.provider.id, entry.model.id, selectedProviderId, selectedModelId),
+                            favorite = favorites.contains(favoriteKey(entry.provider.id, entry.model.id)),
+                            onSelect = { onSelectModel(entry.provider.id, entry.model.id) },
+                            onToggleFavorite = { onToggleFavorite(entry.provider.id, entry.model.id) }
+                        )
                     }
                 }
 
@@ -754,6 +777,15 @@ internal fun PickerGroupHeader(
                         Icon(Icons.Default.Favorite, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
                     }
                 }
+                PickerGroupMark.RECENT -> Surface(
+                    modifier = Modifier.size(26.dp),
+                    shape = CircleShape,
+                    color = AriTileBlue
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.History, contentDescription = null, tint = AriMenuInk, modifier = Modifier.size(14.dp))
+                    }
+                }
                 is PickerGroupMark.BRAND -> ProviderBrandMark(
                     type = providerTypeForFamily(mark.name),
                     name = mark.name,
@@ -784,6 +816,7 @@ internal fun PickerGroupHeader(
 
 internal sealed interface PickerGroupMark {
     data object FAVORITES : PickerGroupMark
+    data object RECENT : PickerGroupMark
     data class BRAND(val name: String) : PickerGroupMark
 }
 

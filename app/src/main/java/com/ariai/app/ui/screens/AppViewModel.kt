@@ -5,6 +5,7 @@ import com.ariai.app.util.tx
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ariai.app.data.local.PreferencesManager
+import kotlinx.coroutines.flow.debounce
 import com.ariai.app.data.models.*
 import com.ariai.app.data.remote.supportsNativeSearch
 import com.ariai.app.data.remote.ChatFunctionTool
@@ -101,6 +102,20 @@ class AppViewModel(
     // Data
     val providers = repository.getProviders().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val chats = repository.getChats().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _messageStats = MutableStateFlow<List<com.ariai.app.data.local.MessageStatRow>>(emptyList())
+    val messageStats = _messageStats.asStateFlow()
+
+    init {
+        // Recompute usage stats after chat activity settles, not on every streamed token.
+        viewModelScope.launch {
+            chats.debounce(1500).collect { refreshMessageStats() }
+        }
+    }
+
+    fun refreshMessageStats() {
+        viewModelScope.launch { _messageStats.value = repository.getMessageStats() }
+    }
     val agents = repository.getAgents().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val workspaceFiles = workspaceRepository.files.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 

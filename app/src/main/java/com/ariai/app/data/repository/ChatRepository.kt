@@ -220,6 +220,17 @@ class ChatRepository(
             }
             .flowOn(Dispatchers.IO)
 
+    suspend fun getMessageStats(): List<com.ariai.app.data.local.MessageStatRow> = withContext(Dispatchers.IO) {
+        try {
+            db.messageDao().getMessageStats()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            com.ariai.app.util.AppLog.warn(e, "message stats read")
+            emptyList()
+        }
+    }
+
     suspend fun getMessagesSync(chatId: String): List<ChatMessage> = withContext(Dispatchers.IO) {
         try {
             // The DAO already orders by timestamp; mapping and attachment parsing can be O(history size).

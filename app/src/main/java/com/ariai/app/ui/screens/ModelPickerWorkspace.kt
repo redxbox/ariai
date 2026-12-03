@@ -76,6 +76,7 @@ internal fun ModelPickerWorkspace(
     selectedProviderId: String?,
     selectedModelId: String?,
     favorites: Set<String>,
+    recentModelKeys: List<String> = emptyList(),
     modelUsageCounts: Map<Pair<String, String>, Int>,
     onToggleFavorite: (providerId: String, modelId: String) -> Unit,
     onSelect: (providerId: String, modelId: String) -> Unit,
@@ -123,6 +124,15 @@ internal fun ModelPickerWorkspace(
                 .thenBy { modelFamilyOrder(it.key) }
                 .thenBy { it.title }
         )
+    // Recently used models (last replies), skipping ones already pinned as favourites.
+    val allRecentEntries = if (providerFilter == null && query.isBlank() && recentModelKeys.isNotEmpty()) {
+        val ranked = rankedEntries(enabledProviders)
+        recentModelKeys.mapNotNull { key ->
+            ranked.firstOrNull { favoriteKey(it.provider.id, it.model.id) == key }
+        }.filter { !favorites.contains(favoriteKey(it.provider.id, it.model.id)) }
+    } else {
+        emptyList()
+    }
     val allFavoriteEntries = if (providerFilter == null) {
         rankedEntries(enabledProviders).filter {
             favorites.contains(favoriteKey(it.provider.id, it.model.id)) &&
@@ -216,6 +226,7 @@ internal fun ModelPickerWorkspace(
                                 groups = groups,
                                 favorites = favorites,
                                 favoriteEntries = allFavoriteEntries,
+                                recentEntries = allRecentEntries,
                                 favoritesExpanded = favoritesExpanded,
                                 onFavoritesExpandedChange = { favoritesExpanded = it },
                                 selectedProviderId = selectedProviderId,
@@ -265,6 +276,7 @@ internal fun ModelPickerWorkspace(
                                 groups = groups,
                                 favorites = favorites,
                                 favoriteEntries = allFavoriteEntries,
+                                recentEntries = allRecentEntries,
                                 favoritesExpanded = favoritesExpanded,
                                 onFavoritesExpandedChange = { favoritesExpanded = it },
                                 selectedProviderId = selectedProviderId,

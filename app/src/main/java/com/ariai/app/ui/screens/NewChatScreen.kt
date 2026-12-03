@@ -83,6 +83,7 @@ private val PageBg: Color @Composable @ReadOnlyComposable get() = AriPaper
 fun NewChatScreen(
     chat: Chat?,
     messages: List<ChatMessage>,
+    recentModelKeys: List<String> = emptyList(),
     isStreaming: Boolean,
     isSending: Boolean = false,
     currentStreamingContent: String,
@@ -694,6 +695,7 @@ fun NewChatScreen(
     if (showModelSheet) {
         ModelPickerWorkspace(
             providers = providers,
+            recentModelKeys = recentModelKeys,
             selectedProviderId = selectedProviderId,
             selectedModelId = selectedModel,
             favorites = favorites,

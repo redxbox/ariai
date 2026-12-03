@@ -1,5 +1,8 @@
 package com.ariai.app.ui.drawer
 
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.ui.platform.testTag
 import com.ariai.app.util.UiLang
 import com.ariai.app.util.tx
 import com.ariai.app.util.ChatDateBucket
@@ -152,6 +155,16 @@ fun ColumnScope.AppDrawerContent(
         Icon(Icons.Default.Add, contentDescription = null, tint = AriMenuInk, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
         Text(tx("New chat"), fontWeight = FontWeight.SemiBold)
+    }
+
+    // Quick shortcuts: media creation and statistics, one tap away.
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        DrawerShortcut(Icons.Default.Image, tx("Image"), "drawer-shortcut-image", Modifier.weight(1f)) { onNavigate("new_image") }
+        DrawerShortcut(Icons.Default.Movie, tx("Videos"), "drawer-shortcut-video", Modifier.weight(1f)) { onNavigate("new_video") }
+        DrawerShortcut(Icons.Default.BarChart, tx("Statistics"), "drawer-shortcut-stats", Modifier.weight(1f)) { onNavigate("stats") }
     }
 
     OutlinedTextField(
@@ -422,5 +435,30 @@ private fun FooterAction(
             color = Ink,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
         )
+    }
+}
+
+@Composable
+private fun DrawerShortcut(
+    icon: ImageVector,
+    label: String,
+    tag: String,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = AriPaper,
+        border = BorderStroke(1.dp, AriLine.copy(alpha = 0.72f)),
+        modifier = modifier.testTag(tag).clickable(role = Role.Button, onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = AriMenuInk, modifier = Modifier.size(18.dp))
+            Text(label, fontSize = 11.sp, color = AriInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }

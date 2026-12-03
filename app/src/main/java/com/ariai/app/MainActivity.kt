@@ -1,5 +1,7 @@
 package com.ariai.app
 
+import androidx.compose.runtime.remember
+import com.ariai.app.ui.screens.StatsScreen
 import com.ariai.app.ui.theme.*
 
 import android.app.Activity
@@ -206,6 +208,17 @@ fun AppRoot(viewModel: AppViewModel) {
     val chatModes by viewModel.chatModes.collectAsStateWithLifecycle()
     val messages by viewModel.messages.collectAsStateWithLifecycle()
     val isStreaming by viewModel.isStreaming.collectAsStateWithLifecycle()
+    val messageStats by viewModel.messageStats.collectAsStateWithLifecycle()
+    // Most recent assistant models first; NewChatScreen shows them as a picker group.
+    val recentModelKeys = remember(messageStats) {
+        messageStats.asSequence()
+            .filter { it.role == "assistant" && !it.modelId.isNullOrBlank() }
+            .sortedByDescending { it.timestamp }
+            .map { com.ariai.app.data.models.favoriteKey(it.providerId.orEmpty(), it.modelId!!) }
+            .distinct()
+            .take(6)
+            .toList()
+    }
     val isSending by viewModel.isSending.collectAsStateWithLifecycle()
     val streamingContent by viewModel.streamingContent.collectAsStateWithLifecycle()
     val toolExecutionUpdates by viewModel.toolExecutionUpdates.collectAsStateWithLifecycle()
@@ -301,7 +314,30 @@ fun AppRoot(viewModel: AppViewModel) {
         provider.id == defaultProviderId && provider.enabled && provider.models.any { it.id == defaultModelId }
     }
 
+    fun startMediaChat(image: Boolean) {
+        scope.launch { drawerState.close() }
+        val available = providers.any { p ->
+            p.enabled && p.models.any { if (image) it.supportsImageGen else it.supportsVideoGen }
+        }
+        if (!available) {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    tx(if (image) "No image model found. Add an image model, or fetch the models in provider settings." else "No video model. Fetch models in provider settings.")
+                )
+            }
+            return
+        }
+        val id = viewModel.createNewChat()
+        viewModel.setChatMode(id, if (image) com.ariai.app.ui.screens.ChatMode.IMAGE else com.ariai.app.ui.screens.ChatMode.VIDEO)
+        navController.navigate("chat/$id") { launchSingleTop = true }
+    }
+
     fun go(route: String) {
+        // Drawer shortcuts that start a new chat in a media mode.
+        if (route == "new_image" || route == "new_video") {
+            startMediaChat(image = route == "new_image")
+            return
+        }
         scope.launch { drawerState.close() }
         navController.navigate(route) {
             // Keep the back stack shallow when switching drawer destinations:
@@ -479,6 +515,7 @@ fun AppRoot(viewModel: AppViewModel) {
                         chat = currentChat,
                         activeAgent = activeAgent,
                         screenChatId = chatId,
+                        recentModelKeys = recentModelKeys,
                         messages = messages,
                         isStreaming = isStreaming,
                         isSending = isSending,
@@ -641,6 +678,7 @@ fun AppRoot(viewModel: AppViewModel) {
                         onProvidersClick = { navController.navigate("providers") },
                         onSearchServiceClick = { navController.navigate("search_service") },
                         onStorageClick = { navController.navigate("storage") },
+                        onStatisticsClick = { navController.navigate("stats") },
                         onMcpClick = { navController.navigate("mcp") },
                         onClearAll = { navController.navigate("storage") },
                         onDefaultModelClick = { navController.navigate("default_model") },
@@ -737,6 +775,14 @@ fun AppRoot(viewModel: AppViewModel) {
                                 scope.launch { snackbarHostState.showSnackbar(tx("Generated files deleted")) }
                             }
                         }
+                    )
+                }
+
+                composable("stats") {
+                    StatsScreen(
+                        chatCount = chats.size,
+                        stats = messageStats,
+                        onBack = { navController.popBackStack() }
                     )
                 }
 

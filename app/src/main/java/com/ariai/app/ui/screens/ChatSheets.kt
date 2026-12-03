@@ -117,7 +117,7 @@ fun AttachmentSheet(
                 AttachmentActionRow(
                     icon = Icons.Outlined.Image,
                     title = tx("Create images"),
-                    subtitle = tx("Visualise and edit"),
+                    subtitle = tx("Describe a picture and get it"),
                     tag = "attachment-action-create-images"
                 ) { onDismiss(); onImage() }
                 AttachmentActionRow(
