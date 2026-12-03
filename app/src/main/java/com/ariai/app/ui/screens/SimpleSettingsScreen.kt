@@ -32,12 +32,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val SettingsMintBrush = Brush.horizontalGradient(
-    colors = listOf(AriMenuMintStart, AriMenuMintEnd)
-)
-private val SettingsBlueBrush = Brush.horizontalGradient(
-    colors = listOf(AriMenuBlueStart, AriMenuBlueEnd)
-)
 
 // Simple clean settings - only essential options
 @OptIn(ExperimentalMaterial3Api::class)
@@ -85,8 +79,8 @@ fun SimpleSettingsScreen(
                     SimpleGroup(title = tx("General")) {
                         SimpleRow(
                             icon = Icons.Default.Settings,
-                            tint = AriMenuInk,
-                            iconBrush = SettingsMintBrush,
+                            tint = AriTilePurpleInk,
+                            iconBackground = AriTilePurple,
                             title = tx("Preferences"),
                             subtitle = tx("Appearance, language and chat settings"),
                             onClick = onPreferencesClick
@@ -97,19 +91,19 @@ fun SimpleSettingsScreen(
                 item {
                     // Blue marks service/model navigation as one coherent menu group.
                     SimpleGroup(title = tx("Models & services")) {
-                        SimpleRow(icon = Icons.Default.Star, tint = AriMenuInk, iconBrush = SettingsBlueBrush, title = tx("Default model"), subtitle = defaultModelName, onClick = onDefaultModelClick)
+                        SimpleRow(icon = Icons.Default.Star, tint = AriTileOrangeInk, iconBackground = AriTileOrange, title = tx("Default model"), subtitle = defaultModelName, onClick = onDefaultModelClick)
                         HorizontalDivider(color = AriLine.copy(alpha = 0.65f))
-                        SimpleRow(icon = Icons.Default.Storage, tint = AriMenuInk, iconBrush = SettingsBlueBrush, title = tx("Providers"), subtitle = tx("OpenAI, Gemini, Claude and more"), onClick = onProvidersClick)
+                        SimpleRow(icon = Icons.Default.Storage, tint = AriMenuInk, iconBackground = AriTileBlue, title = tx("Providers"), subtitle = tx("OpenAI, Gemini, Claude and more"), onClick = onProvidersClick)
                         HorizontalDivider(color = AriLine.copy(alpha = 0.65f))
-                        SimpleRow(icon = Icons.Default.Search, tint = AriMenuInk, iconBrush = SettingsBlueBrush, title = tx("Search service"), subtitle = tx("Web search for answers"), onClick = onSearchServiceClick)
+                        SimpleRow(icon = Icons.Default.Search, tint = AriTileGreenInk, iconBackground = AriTileGreen, title = tx("Search service"), subtitle = tx("Web search for answers"), onClick = onSearchServiceClick)
                         HorizontalDivider(color = AriLine.copy(alpha = 0.65f))
-                        SimpleRow(icon = Icons.Default.Settings, tint = AriMenuInk, iconBrush = SettingsBlueBrush, title = tx("MCP servers"), subtitle = tx("Connect remote MCP tools"), onClick = onMcpClick)
+                        SimpleRow(icon = Icons.Default.Settings, tint = AriTilePurpleInk, iconBackground = AriTilePurple, title = tx("MCP servers"), subtitle = tx("Connect remote MCP tools"), onClick = onMcpClick)
                     }
                 }
 
                 item {
                     SimpleGroup(title = tx("Data")) {
-                        SimpleRow(icon = Icons.Default.Storage, tint = AriMenuInk, iconBrush = SettingsMintBrush, title = tx("Data & storage"), subtitle = tx("Export list, storage overview"), onClick = onStorageClick)
+                        SimpleRow(icon = Icons.Default.Storage, tint = AriTileGreenInk, iconBackground = AriTileGreen, title = tx("Data & storage"), subtitle = tx("Export list, storage overview"), onClick = onStorageClick)
                         HorizontalDivider(color = AriLine.copy(alpha = 0.65f))
                         SimpleRow(
                             icon = Icons.Default.Delete,
@@ -127,7 +121,7 @@ fun SimpleSettingsScreen(
                         SimpleRow(
                             icon = Icons.Default.Info,
                             tint = AriMenuInk,
-                            iconBrush = SettingsBlueBrush,
+                            iconBackground = AriTileBlue,
                             title = tx("About AriAi"),
                             subtitle = "${tx("Version")} ${BuildConfig.VERSION_NAME}",
                             onClick = onAboutClick
@@ -136,7 +130,7 @@ fun SimpleSettingsScreen(
                         SimpleRow(
                             icon = Icons.Default.Policy,
                             tint = AriMenuInk,
-                            iconBrush = SettingsBlueBrush,
+                            iconBackground = AriTileBlue,
                             title = tx("Privacy policy"),
                             subtitle = tx("How AriAi handles your data"),
                             onClick = onPrivacyPolicyClick

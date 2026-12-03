@@ -1,6 +1,8 @@
 package com.ariai.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
@@ -22,6 +24,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -132,6 +135,13 @@ internal fun EmptyChatWelcome(
                         fontSize = 13.sp,
                         textAlign = TextAlign.Center
                     )
+                    if (!compactWelcome) {
+                        GettingStartedCard(
+                            hasProvider = providers.isNotEmpty(),
+                            hasModel = selectedModelReady,
+                            onManageProviders = onManageProviders
+                        )
+                    }
                     if (!compactWelcome && providers.isNotEmpty() &&
                         (currentProvider == null || currentProvider.models.isEmpty())
                     ) {
@@ -210,6 +220,91 @@ internal fun EmptyChatWelcome(
                     }
                 }
             }
+        }
+    }
+}
+
+/** Three-step guide for first-time users. Each step shows whether it is done. */
+@Composable
+private fun GettingStartedCard(hasProvider: Boolean, hasModel: Boolean, onManageProviders: () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().testTag("getting-started-card"),
+        shape = RoundedCornerShape(18.dp),
+        color = AriCard,
+        border = BorderStroke(0.75.dp, AriLine)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                tx("Get started in 3 steps"),
+                color = Ink,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp
+            )
+            GettingStartedStep(
+                number = 1,
+                title = tx("Add an AI provider"),
+                subtitle = tx("OpenAI, Gemini, Claude, Ollama or any compatible API"),
+                done = hasProvider,
+                onClick = onManageProviders
+            )
+            GettingStartedStep(
+                number = 2,
+                title = tx("Choose a model"),
+                subtitle = tx("Tap \"Choose model\" at the top of the chat"),
+                done = hasModel,
+                onClick = null
+            )
+            GettingStartedStep(
+                number = 3,
+                title = tx("Send your first message"),
+                subtitle = tx("Type below and press send"),
+                done = false,
+                onClick = null
+            )
+        }
+    }
+}
+
+@Composable
+private fun GettingStartedStep(
+    number: Int,
+    title: String,
+    subtitle: String,
+    done: Boolean,
+    onClick: (() -> Unit)?
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .let { if (onClick != null) it.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick) else it },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(if (done) AriTileGreen else AriTileBlue),
+            contentAlignment = Alignment.Center
+        ) {
+            if (done) {
+                Icon(Icons.Default.Check, contentDescription = null, tint = AriTileGreenInk, modifier = Modifier.size(16.dp))
+            } else {
+                Text("$number", color = AriMenuInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                title,
+                color = if (done) Muted else Ink,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                textDecoration = if (done) TextDecoration.LineThrough else null
+            )
+            Text(subtitle, color = Muted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }

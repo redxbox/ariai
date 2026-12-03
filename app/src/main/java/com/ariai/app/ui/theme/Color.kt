@@ -18,6 +18,15 @@ val AriMenuBlueStart = Color(0xFF9DD2FE)
 val AriMenuBlueEnd = Color(0xFF9DD2FE)
 val AriMenuInk = Color(0xFF12181C)
 
+// Colourful icon tiles (settings and menus): soft background with a deep ink glyph.
+val AriTileBlue = Color(0xFF9DD2FE)       // bright icy blue
+val AriTilePurple = Color(0xFFE3D8FB)
+val AriTilePurpleInk = Color(0xFF4A2D9C)
+val AriTileGreen = Color(0xFFCDF2E4)      // icy green
+val AriTileGreenInk = Color(0xFF0E6B52)
+val AriTileOrange = Color(0xFFFFDCB8)
+val AriTileOrangeInk = Color(0xFF8F4400)
+
 val AriError = Color(0xFFAD4A42)
 val AriErrorSoft = Color(0xFFFBE6E2)
 
