@@ -1217,6 +1217,7 @@ class AppViewModel(
                     )
                     return@launchSendJob
                 }
+                val current = provider.models.firstOrNull { it.id == targetModelId }
                 // Images are always sent; the model answers or returns its own error.
                 when (_chatModes.value[chatId] ?: ChatMode.TEXT) {
                     ChatMode.IMAGE -> {
