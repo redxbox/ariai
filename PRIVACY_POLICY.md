@@ -6,7 +6,7 @@ This policy describes the AriAi Android app ("AriAi"). It applies to the app dis
 
 ## The short version
 
-AriAi has no AriAi account, developer-operated chat backend, advertising SDK, or analytics/crash-reporting service. Your conversations and files are stored in the app's private storage on your device. When you choose to use an AI provider, search service, speech-recognition service, URL/repository reader, or MCP server, the information needed for that feature is sent to that service. Those services are operated by you or by third parties, and their own privacy terms apply.
+AriAi has no AriAi account, developer-operated chat backend, advertising SDK, or analytics service. It includes an optional crash-reporting service (Sentry) that is off by default. Your conversations and files are stored in the app's private storage on your device. When you choose to use an AI provider, search service, speech-recognition service, URL/repository reader, or MCP server, the information needed for that feature is sent to that service. Those services are operated by you or by third parties, and their own privacy terms apply.
 
 ## Information handled by AriAi
 
@@ -39,7 +39,7 @@ The app requests internet access to contact the services you configure and micro
 
 ## Sharing, advertising, and diagnostics
 
-AriAi contains no ads and does not include an analytics or crash-reporting SDK. The app does not sell personal information. Data is shared with the external service you choose only as needed to provide the feature you invoked; those services act under their own terms, not this policy. Android and the service providers may have their own system-level logging or diagnostic practices.
+AriAi contains no ads and no analytics SDK. Crash reporting uses Sentry and is off by default; it only sends data after you turn on "Send crash reports" in Preferences. When it is on, crash details such as the error stack, app version, Android version, and device model are sent to Sentry, and personal-data collection is disabled in the SDK. Chat text and files are not sent on purpose, but an error message can contain text, so turn it off if that concerns you. The app does not sell personal information. Data is shared with the external service you choose only as needed to provide the feature you invoked; those services act under their own terms, not this policy. Android and the service providers may have their own system-level logging or diagnostic practices.
 
 ## Your choices and deletion
 

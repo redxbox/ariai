@@ -9,7 +9,8 @@ Google defines collection as transmitting data from the app off the device. AriA
 ## Code-verified practices
 
 - No AriAi account or developer-operated chat server.
-- No ads, analytics SDK, crash-reporting SDK, or app-generated device identifier.
+- No ads, analytics SDK, or app-generated device identifier.
+- Optional crash reporting (Sentry SDK) is OFF by default and sends only after the user enables it in Preferences → Diagnostics. Declare it as diagnostics data (crash logs, device info, app info) collected only when enabled, and state that it is not shared for advertising.
 - Prompts, conversation context, selected attachments, and enabled-tool inputs/results can be sent to the configured AI provider when the user sends a message or authorizes a tool-enabled agent.
 - Optional search queries go to the search service the user selects. Search results may then be included in an AI-provider request.
 - For an OAuth-configured AI provider, the user starts sign-in; AriAi exchanges the authorization code at the configured HTTPS token endpoint using PKCE, sends the access token with provider requests, and refreshes it at that endpoint when needed.

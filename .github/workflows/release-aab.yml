@@ -23,6 +23,8 @@ jobs:
   release:
     name: Build, verify, and publish release assets
     runs-on: ubuntu-latest
+    env:
+      SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
     steps:
       - name: Check out source
         uses: actions/checkout@v7

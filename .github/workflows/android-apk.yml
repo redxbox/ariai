@@ -13,6 +13,8 @@ jobs:
   build-debug-apk:
     name: Validate app and build installable debug APK
     runs-on: ubuntu-latest
+    env:
+      SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
     steps:
       - name: Check out source
         uses: actions/checkout@v7

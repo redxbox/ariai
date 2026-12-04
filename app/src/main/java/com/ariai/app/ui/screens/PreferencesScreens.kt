@@ -71,6 +71,8 @@ fun PreferencesScreen(
     onFontSizeChange: (Int) -> Unit,
     streamResponse: Boolean,
     onStreamResponseChange: (Boolean) -> Unit,
+    crashReports: Boolean = false,
+    onCrashReportsChange: (Boolean) -> Unit = {},
     biometricLockEnabled: Boolean,
     onBiometricLockChange: (Boolean) -> Unit,
     currentLanguage: String,
@@ -154,6 +156,18 @@ fun PreferencesScreen(
                             color = Ink.copy(alpha = 0.55f)
                         )
                     }
+                }
+            }
+
+            item { SectionTitle(tx("Diagnostics")) }
+            item {
+                SettingCard {
+                    SwitchRow(
+                        title = tx("Send crash reports"),
+                        subtitle = tx("Off by default. Sends crash details only, to help fix bugs. Chats and files are not sent on purpose."),
+                        checked = crashReports,
+                        onChange = onCrashReportsChange
+                    )
                 }
             }
 

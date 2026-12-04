@@ -42,6 +42,7 @@ class PreferencesManager(
         private const val MAX_PENDING_OAUTH_FLOWS = 4
         private const val MAX_PENDING_OAUTH_JSON_LENGTH = 12_000
         val STREAM_RESPONSE = booleanPreferencesKey("stream_response")
+        val CRASH_REPORTS = booleanPreferencesKey("crash_reports")
         val BIOMETRIC_LOCK_ENABLED = booleanPreferencesKey("biometric_lock_enabled")
         val SHOW_REASONING = booleanPreferencesKey("show_reasoning")
         val MEMORY_ENABLED = booleanPreferencesKey("memory_enabled")
@@ -60,6 +61,7 @@ class PreferencesManager(
     val defaultProviderFlow: Flow<String?> = dataStore.data.map { it[DEFAULT_PROVIDER_ID] }
     val defaultModelFlow: Flow<String?> = dataStore.data.map { it[DEFAULT_MODEL_ID] }
     val streamResponseFlow: Flow<Boolean> = dataStore.data.map { it[STREAM_RESPONSE] ?: true }
+    val crashReportsFlow: Flow<Boolean> = dataStore.data.map { it[CRASH_REPORTS] ?: false }
     val biometricLockEnabledFlow: Flow<Boolean> = dataStore.data.map { it[BIOMETRIC_LOCK_ENABLED] ?: false }
     val memoryEnabledFlow: Flow<Boolean> = dataStore.data.map { it[MEMORY_ENABLED] ?: true }
     val fontSizeFlow: Flow<Int> = dataStore.data.map { it[FONT_SIZE] ?: 15 }
@@ -286,6 +288,10 @@ class PreferencesManager(
 
     suspend fun setStreamResponse(enabled: Boolean) {
         dataStore.edit { it[STREAM_RESPONSE] = enabled }
+    }
+
+    suspend fun setCrashReports(enabled: Boolean) {
+        dataStore.edit { it[CRASH_REPORTS] = enabled }
     }
 
     suspend fun setBiometricLockEnabled(enabled: Boolean) {

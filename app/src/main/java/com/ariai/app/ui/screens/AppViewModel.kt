@@ -61,6 +61,7 @@ class AppViewModel(
     val defaultProviderId = prefs.defaultProviderFlow.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val defaultModelId = prefs.defaultModelFlow.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val streamResponse = prefs.streamResponseFlow.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+    val crashReports = prefs.crashReportsFlow.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val biometricLockEnabled = prefs.biometricLockEnabledFlow.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     private val drawerSearchText = MutableStateFlow("")
 
@@ -85,6 +86,11 @@ class AppViewModel(
 
     fun setDefaultSelection(providerId: String, modelId: String) {
         viewModelScope.launch { prefs.setDefaultSelection(providerId, modelId) }
+    }
+
+    fun setCrashReports(enabled: Boolean) {
+        com.ariai.app.util.CrashReporting.userEnabled = enabled
+        viewModelScope.launch { prefs.setCrashReports(enabled) }
     }
 
     fun setStreamResponse(enabled: Boolean) {

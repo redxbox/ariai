@@ -236,6 +236,7 @@ fun AppRoot(viewModel: AppViewModel) {
     val defaultModelId by viewModel.defaultModelId.collectAsStateWithLifecycle()
     val reasoningLevel by viewModel.reasoningLevel.collectAsStateWithLifecycle()
     val streamResponse by viewModel.streamResponse.collectAsStateWithLifecycle()
+    val crashReports by viewModel.crashReports.collectAsStateWithLifecycle()
     val biometricLockEnabled by viewModel.biometricLockEnabled.collectAsStateWithLifecycle()
     var protectedSettingsAuthenticated by remember { mutableStateOf(false) }
     var biometricAuthAttempt by remember { mutableIntStateOf(0) }
@@ -707,6 +708,8 @@ fun AppRoot(viewModel: AppViewModel) {
                         onFontSizeChange = { viewModel.setFontSize(it) },
                         streamResponse = streamResponse,
                         onStreamResponseChange = { viewModel.setStreamResponse(it) },
+                        crashReports = crashReports,
+                        onCrashReportsChange = { viewModel.setCrashReports(it) },
                         biometricLockEnabled = biometricLockEnabled,
                         onBiometricLockChange = { viewModel.setBiometricLockEnabled(it) },
                         currentLanguage = language,

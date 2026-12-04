@@ -49,6 +49,12 @@ android {
         buildConfigField("String", "STORE", "\"$ariaiStore\"")
         buildConfigField("String", "STORE_PACKAGE", "\"$storePackage\"")
         buildConfigField("String", "UPDATE_URI", "\"$storeUpdateUri\"")
+        // Crash reporting DSN comes from CI secret SENTRY_DSN. Anything that is not a plain https
+        // ingest URL becomes empty, which disables the SDK entirely.
+        val sentryDsn = (System.getenv("SENTRY_DSN") ?: "").trim()
+            .takeIf { it.startsWith("https://") && it.contains("ingest") && !it.any { c -> c == '"' || c.isWhitespace() } }
+            ?: ""
+        buildConfigField("String", "SENTRY_DSN", "\"$sentryDsn\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -122,6 +128,8 @@ dependencies {
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     // Core
     implementation("androidx.core:core-ktx:1.12.0")
+    // Crash reporting. Only starts when SENTRY_DSN is set and the user has turned it on.
+    implementation("io.sentry:sentry-android:8.67.0")
     implementation("androidx.activity:activity-compose:1.8.2")
     
     // Compose BOM
