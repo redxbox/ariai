@@ -14,6 +14,16 @@ object CrashReporting {
     @Volatile
     var userEnabled: Boolean = false
 
+    /** True when this build has a DSN. The user toggle is checked separately. */
+    val isConfigured: Boolean get() = BuildConfig.SENTRY_DSN.isNotBlank()
+
+    /** Sends one test event so the user can confirm the setup in the Sentry dashboard. */
+    fun sendTestEvent(): Boolean {
+        if (!isConfigured || !userEnabled) return false
+        io.sentry.Sentry.captureException(RuntimeException("AriAi test report from Preferences"))
+        return true
+    }
+
     fun init(application: Application) {
         val dsn = BuildConfig.SENTRY_DSN
         if (dsn.isBlank()) return

@@ -710,6 +710,18 @@ fun AppRoot(viewModel: AppViewModel) {
                         onStreamResponseChange = { viewModel.setStreamResponse(it) },
                         crashReports = crashReports,
                         onCrashReportsChange = { viewModel.setCrashReports(it) },
+                        onSendTestReport = {
+                            viewModel.sendTestCrashReport { sent ->
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        tx(
+                                            if (sent) "Test report sent. Check Sentry in a minute."
+                                            else "Reporting is not set up in this build."
+                                        )
+                                    )
+                                }
+                            }
+                        },
                         biometricLockEnabled = biometricLockEnabled,
                         onBiometricLockChange = { viewModel.setBiometricLockEnabled(it) },
                         currentLanguage = language,

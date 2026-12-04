@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.ui.platform.testTag
 import com.ariai.app.data.models.ReasoningLevel
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -73,6 +74,7 @@ fun PreferencesScreen(
     onStreamResponseChange: (Boolean) -> Unit,
     crashReports: Boolean = false,
     onCrashReportsChange: (Boolean) -> Unit = {},
+    onSendTestReport: () -> Unit = {},
     biometricLockEnabled: Boolean,
     onBiometricLockChange: (Boolean) -> Unit,
     currentLanguage: String,
@@ -168,6 +170,15 @@ fun PreferencesScreen(
                         checked = crashReports,
                         onChange = onCrashReportsChange
                     )
+                    if (crashReports) {
+                        HorizontalDivider(color = AriLine.copy(alpha = 0.65f))
+                        OutlinedButton(
+                            onClick = onSendTestReport,
+                            modifier = Modifier.fillMaxWidth().testTag("send-test-crash-report")
+                        ) {
+                            Text(tx("Send test report"))
+                        }
+                    }
                 }
             }
 

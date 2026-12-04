@@ -88,6 +88,11 @@ class AppViewModel(
         viewModelScope.launch { prefs.setDefaultSelection(providerId, modelId) }
     }
 
+    /** Returns false when the test cannot run (no DSN in this build, or reporting is off). */
+    fun sendTestCrashReport(onResult: (Boolean) -> Unit) {
+        onResult(com.ariai.app.util.CrashReporting.sendTestEvent())
+    }
+
     fun setCrashReports(enabled: Boolean) {
         com.ariai.app.util.CrashReporting.userEnabled = enabled
         viewModelScope.launch { prefs.setCrashReports(enabled) }
