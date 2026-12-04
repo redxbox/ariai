@@ -382,6 +382,25 @@ fun NewChatScreen(
         searchMode != SearchMode.OFF -> tx("Searching the web")
         else -> tx("Thinking")
     }
+    val latestUserHasAttachments = messages.lastOrNull { it.role == MessageRole.USER }
+        ?.attachments?.isNotEmpty() == true
+    val replyStarted = hasStreamingText
+    val waitingStages = buildList {
+        add(GenerationStage(tx("Sending your message"), GenerationStageState.DONE))
+        if (latestUserHasAttachments) add(GenerationStage(tx("Reading attachments"), GenerationStageState.DONE))
+        add(
+            GenerationStage(
+                tx("Waiting for the model"),
+                if (replyStarted) GenerationStageState.DONE else GenerationStageState.ACTIVE
+            )
+        )
+        add(
+            GenerationStage(
+                tx("Writing the reply"),
+                if (replyStarted) GenerationStageState.ACTIVE else GenerationStageState.PENDING
+            )
+        )
+    }
     val completedStatus = when {
         chatMode == ChatMode.IMAGE || selectedModelIsImageOnly -> tx("Image ready")
         chatMode == ChatMode.VIDEO || selectedModelIsVideoOnly -> tx("Video ready")
@@ -1107,7 +1126,7 @@ fun NewChatScreen(
                         item(key = "streaming") {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (generationActive) {
-                                    GenerationWorkCard(waitingStatus, elapsedGenerationSeconds, toolExecutionUpdates)
+                                    GenerationWorkCard(waitingStatus, elapsedGenerationSeconds, toolExecutionUpdates, stages = waitingStages)
                                 } else {
                                     ToolExecutionTimeline(toolExecutionUpdates)
                                 }
@@ -1116,7 +1135,7 @@ fun NewChatScreen(
                         }
                     } else if (showWaitingStatus) {
                         item(key = "waiting-status") {
-                            GenerationWorkCard(waitingStatus, elapsedGenerationSeconds, toolExecutionUpdates)
+                            GenerationWorkCard(waitingStatus, elapsedGenerationSeconds, toolExecutionUpdates, stages = waitingStages)
                         }
                     } else if (toolExecutionUpdates.isNotEmpty() && messages.lastOrNull()?.role != MessageRole.ASSISTANT) {
                         item(key = "tool-timeline") {

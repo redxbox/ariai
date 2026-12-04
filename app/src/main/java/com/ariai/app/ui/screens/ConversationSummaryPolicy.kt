@@ -79,3 +79,20 @@ internal fun Attachment.estimatedBytes(): Long =
     base64Data?.length?.toLong()?.times(3L)?.div(4L)
         ?: uri?.let { runCatching { java.io.File(it).length() }.getOrDefault(0L) }
         ?: 0L
+
+/**
+ * Re-sending old photos on every turn made each reply slow and large. Only the newest user turn
+ * keeps its image data; older images stay as a short text note so the model knows they existed.
+ */
+internal fun keepImagesOnlyInLatestTurn(history: List<ChatMessage>): List<ChatMessage> {
+    val latestUserIndex = history.indexOfLast { it.role == MessageRole.USER }
+    return history.mapIndexed { index, message ->
+        val images = message.attachments.filter { it.type == AttachmentType.IMAGE }
+        if (index == latestUserIndex || images.isEmpty()) return@mapIndexed message
+        val note = images.joinToString(prefix = "[Earlier image not re-sent: ", separator = ", ", postfix = "]") { it.name }
+        message.copy(
+            attachments = message.attachments.filter { it.type != AttachmentType.IMAGE },
+            content = listOf(message.content.trimEnd(), note).filter { it.isNotBlank() }.joinToString("\n")
+        )
+    }
+}

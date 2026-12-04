@@ -133,11 +133,17 @@ internal fun GenerationStatus(label: String, elapsedSeconds: Long, active: Boole
  * tool calls appear as a tinted chip, so the step being run stands out.
  */
 @Composable
+internal enum class GenerationStageState { DONE, ACTIVE, PENDING }
+
+/** A real stage of the current reply, shown by default while waiting. */
+internal data class GenerationStage(val label: String, val state: GenerationStageState)
+
 internal fun GenerationWorkCard(
     label: String,
     elapsedSeconds: Long,
     updates: List<ToolExecutionUpdate>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    stages: List<GenerationStage> = emptyList()
 ) {
     val steps = updates.takeLast(8)
     val hiddenCount = updates.size - steps.size
@@ -174,6 +180,14 @@ internal fun GenerationWorkCard(
                         maxLines = 1,
                         modifier = Modifier.testTag("chat-generation-elapsed")
                     )
+                }
+            }
+            if (stages.isNotEmpty()) {
+                Column(
+                    modifier = Modifier.testTag("chat-generation-stages"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    stages.forEach { stage -> GenerationStageRow(stage) }
                 }
             }
             if (steps.isNotEmpty()) {
@@ -357,5 +371,34 @@ private fun formatGenerationDuration(totalSeconds: Long): String {
         "${numbers.format(minutes)} ${tx("min")}"
     } else {
         "${numbers.format(minutes)} ${tx("min")} ${numbers.format(seconds)} ${tx("sec")}"
+    }
+}
+
+@Composable
+private fun GenerationStageRow(stage: GenerationStage) {
+    val text = tx(stage.label)
+    Row(
+        modifier = Modifier.testTag("chat-generation-stage"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        when (stage.state) {
+            GenerationStageState.DONE -> Icon(
+                Icons.Default.Check,
+                contentDescription = null,
+                tint = AriTileGreenInk,
+                modifier = Modifier.size(14.dp)
+            )
+            GenerationStageState.ACTIVE -> PulsingWorkDot()
+            GenerationStageState.PENDING -> Box(
+                modifier = Modifier.size(8.dp).clip(CircleShape).background(AriLine)
+            )
+        }
+        Text(
+            text,
+            color = if (stage.state == GenerationStageState.PENDING) Muted.copy(alpha = 0.7f) else Ink,
+            fontSize = 12.sp,
+            fontWeight = if (stage.state == GenerationStageState.ACTIVE) FontWeight.Medium else FontWeight.Normal
+        )
     }
 }

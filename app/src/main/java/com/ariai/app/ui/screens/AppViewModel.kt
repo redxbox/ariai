@@ -1217,17 +1217,7 @@ class AppViewModel(
                     )
                     return@launchSendJob
                 }
-                val current = provider.models.firstOrNull { it.id == targetModelId }
-                if ((_chatModes.value[chatId] ?: ChatMode.TEXT) == ChatMode.TEXT &&
-                    sentAttachments.any { it.type == AttachmentType.IMAGE } && current != null && !current.supportsVision
-                ) {
-                    postAssistantError(
-                        chatId,
-                        tx("This model is not marked as accepting images. Choose a vision model or enable Vision in its model settings."),
-                        userMessage.id
-                    )
-                    return@launchSendJob
-                }
+                // Images are always sent; the model answers or returns its own error.
                 when (_chatModes.value[chatId] ?: ChatMode.TEXT) {
                     ChatMode.IMAGE -> {
                         if (sentContent.isBlank()) {
@@ -1322,7 +1312,7 @@ class AppViewModel(
                     val modelContextWindow = (current?.contextWindow ?: 8192).takeIf { it > 0 } ?: 8192
                     val historyBudgetWindow = (modelContextWindow.toLong() * 2L / 3L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                     val history = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        recentForModel(allHistory, historyBudgetWindow)
+                        keepImagesOnlyInLatestTurn(recentForModel(allHistory, historyBudgetWindow))
                     }
                     val turnChat = getCurrentChat()
                     val turnAgent = turnChat?.agentId?.let { id -> agents.value.firstOrNull { it.id == id } }
