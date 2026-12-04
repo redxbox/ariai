@@ -132,12 +132,12 @@ internal fun GenerationStatus(label: String, elapsedSeconds: Long, active: Boole
  * clock on the right, then one indented step list with a thin rail. Active
  * tool calls appear as a tinted chip, so the step being run stands out.
  */
-@Composable
 internal enum class GenerationStageState { DONE, ACTIVE, PENDING }
 
 /** A real stage of the current reply, shown by default while waiting. */
 internal data class GenerationStage(val label: String, val state: GenerationStageState)
 
+@Composable
 internal fun GenerationWorkCard(
     label: String,
     elapsedSeconds: Long,
