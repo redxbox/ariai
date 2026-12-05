@@ -108,7 +108,7 @@ internal fun ChatComposerBar(
                 }
                 val canSend = (inputText.isNotBlank() || pending.isNotEmpty()) && selectedModelReady && !isStreaming && !isSending
                 val sendButtonColor by animateColorAsState(
-                    targetValue = if (canSend) AriAccentSoft else AriAccentSoft.copy(alpha = 0.58f),
+                    targetValue = if (canSend) AriAccent else AriAccent.copy(alpha = 0.35f),
                     animationSpec = tween(200, easing = FastOutSlowInEasing),
                     label = "chat-send-background"
                 )
@@ -150,24 +150,24 @@ internal fun ChatComposerBar(
                         // Keep a 48 dp tap target while drawing a smaller, rounded stop control.
                         Surface(
                             onClick = { onStopGeneration() },
-                            modifier = Modifier.size(48.dp).testTag("chat-send-button"),
+                            modifier = Modifier.size(40.dp).testTag("chat-send-button"),
                             shape = CircleShape,
                             color = Color.Transparent,
-                            contentColor = AriAccent,
+                            contentColor = AriPaper,
                             shadowElevation = 0.dp,
                             tonalElevation = 0.dp
                         ) {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Surface(
-                                    modifier = Modifier.size(40.dp).testTag("chat-send-button-visual"),
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = AriAccentSoft,
-                                    contentColor = AriAccent,
-                                    shadowElevation = 1.dp,
+                                    modifier = Modifier.size(32.dp).testTag("chat-send-button-visual"),
+                                    shape = CircleShape,
+                                    color = AriAccent,
+                                    contentColor = AriPaper,
+                                    shadowElevation = 0.dp,
                                     tonalElevation = 0.dp
                                 ) {
                                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Default.Stop, contentDescription = tx("Stop"), modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Default.Stop, contentDescription = tx("Stop"), modifier = Modifier.size(14.dp))
                                     }
                                 }
                             }
@@ -176,28 +176,28 @@ internal fun ChatComposerBar(
                         Surface(
                             onClick = { onSend() },
                             enabled = canSend,
-                            modifier = Modifier.size(48.dp).testTag("chat-send-button"),
+                            modifier = Modifier.size(40.dp).testTag("chat-send-button"),
                             shape = CircleShape,
                             color = Color.Transparent,
-                            contentColor = AriAccent,
+                            contentColor = AriPaper,
                             shadowElevation = 0.dp,
                             tonalElevation = 0.dp
                         ) {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Surface(
-                                    modifier = Modifier.size(40.dp).testTag("chat-send-button-visual"),
-                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.size(32.dp).testTag("chat-send-button-visual"),
+                                    shape = CircleShape,
                                     color = sendButtonColor,
-                                    contentColor = AriAccent,
-                                    shadowElevation = if (canSend) 2.dp else 1.dp,
+                                    contentColor = AriPaper,
+                                    shadowElevation = 0.dp,
                                     tonalElevation = 0.dp
                                 ) {
                                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                         Icon(
                                             Icons.Default.ArrowUpward,
                                             contentDescription = tx("Send"),
-                                            tint = AriAccent,
-                                            modifier = Modifier.size(18.dp)
+                                            tint = AriPaper,
+                                            modifier = Modifier.size(16.dp)
                                         )
                                     }
                                 }

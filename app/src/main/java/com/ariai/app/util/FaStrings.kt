@@ -131,6 +131,8 @@ internal val faStrings: Map<String, String> = mapOf(
         "Send test report" to "ارسال گزارش آزمایشی",
         "Test report sent. Check Sentry in a minute." to "گزارش آزمایشی فرستاده شد. چند دقیقه بعد Sentry را بررسی کنید.",
         "Reporting is not set up in this build." to "ارسال گزارش در این نسخه تنظیم نشده است.",
+        "Scroll to top" to "رفتن به ابتدای گفتگو",
+        "Scroll to latest" to "رفتن به آخرین پیام",
         "Get started in 3 steps" to "شروع کار در ۳ مرحله",
         "Add an AI provider" to "یک ارائه‌دهنده‌ی هوش مصنوعی اضافه کنید",
         "OpenAI, Gemini, Claude, Ollama or any compatible API" to "OpenAI، Gemini، Claude، Ollama یا هر API سازگار",

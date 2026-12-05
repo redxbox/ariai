@@ -1072,9 +1072,10 @@ fun NewChatScreen(
                         .padding(start = 12.dp, top = 6.dp, bottom = 4.dp)
                         .testTag("chat-thinking-chip")
                 )
+                Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
@@ -1142,6 +1143,18 @@ fun NewChatScreen(
                             ToolExecutionTimeline(toolExecutionUpdates)
                         }
                     }
+                }
+                    ScrollJumpControls(
+                        listState = listState,
+                        onTop = { scope.launch { listState.animateScrollToItem(0) } },
+                        onLatest = {
+                            followStream = true
+                            scope.launch {
+                                val last = listState.layoutInfo.totalItemsCount - 1
+                                if (last >= 0) listState.animateScrollToItem(last)
+                            }
+                        }
+                    )
                 }
             }
 
