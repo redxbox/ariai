@@ -577,7 +577,15 @@ fun AppRoot(viewModel: AppViewModel) {
                         onSaveNativeSearchProvider = { provider, onSaved ->
                             viewModel.saveProviderAndReturn(provider, onSaved)
                         },
-                        onCheckProvider = { provider -> com.ariai.app.data.remote.checkConnection(provider) { viewModel.fetchModels(it) } },
+                        onCheckProvider = { provider ->
+                            com.ariai.app.data.remote.checkConnection(
+                                provider = provider,
+                                fetch = { viewModel.fetchModels(it) },
+                                probe = { p, modelId ->
+                                    com.ariai.app.data.remote.probeProviderCapabilities((application as AriAiApp).aiClient, p, modelId)
+                                }
+                            )
+                        },
                         onUpdateChatOptions = { temperature, topP, systemPrompt ->
                             viewModel.updateChatOptions(chatId, temperature, topP, systemPrompt)
                         }

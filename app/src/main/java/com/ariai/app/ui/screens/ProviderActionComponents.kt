@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.ariai.app.data.remote.ConnectionResult
+import com.ariai.app.data.remote.ProbeStep
 import com.ariai.app.ui.theme.*
 import com.ariai.app.util.tx
 
@@ -179,7 +180,7 @@ internal fun ProviderConnectionDialog(
                 // One fixed-height status slot and a single crossfade prevent the dialog from
                 // changing height twice (the old visibility + size animations caused clipping/jitter).
                 Box(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 104.dp, max = 120.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 104.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Crossfade(
@@ -213,7 +214,7 @@ internal fun ProviderConnectionDialog(
                                     horizontalArrangement = Arrangement.spacedBy(11.dp)
                                 ) {
                                     Icon(Icons.Default.CheckCircle, contentDescription = null, tint = AriAccent, modifier = Modifier.size(23.dp))
-                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(
                                             "${tx("Connected")} · ${current.models} ${tx("models")}",
                                             color = AriAccent,
@@ -223,6 +224,7 @@ internal fun ProviderConnectionDialog(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text("${current.durationMs} ms", color = AriMuted, fontSize = 12.sp)
+                                        current.probes.forEach { probe -> ProbeRow(probe) }
                                     }
                                 }
                             }
@@ -267,5 +269,36 @@ internal fun ProviderConnectionDialog(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ProbeRow(step: ProbeStep) {
+    Row(
+        modifier = Modifier.fillMaxWidth().testTag("provider-probe-row"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            if (step.ok) Icons.Default.Check else Icons.Default.Close,
+            contentDescription = null,
+            tint = if (step.ok) AriAccent else AriError,
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            step.label,
+            color = AriInk,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+        Text(
+            step.detail,
+            color = AriMuted,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
