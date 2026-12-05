@@ -116,6 +116,7 @@ fun AppRoot(viewModel: AppViewModel) {
         onDispose { processLifecycle.removeObserver(observer) }
     }
     val navController = rememberNavController()
+    val probeClient = (LocalContext.current.applicationContext as AriAiApp).aiClient
     // Opening the app lands directly on a chat, not on a list.
     val startRoute = remember { "chat/${viewModel.createNewChat()}" }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -582,7 +583,7 @@ fun AppRoot(viewModel: AppViewModel) {
                                 provider = provider,
                                 fetch = { viewModel.fetchModels(it) },
                                 probe = { p, modelId ->
-                                    com.ariai.app.data.remote.probeProviderCapabilities((application as AriAiApp).aiClient, p, modelId)
+                                    com.ariai.app.data.remote.probeProviderCapabilities(probeClient, p, modelId)
                                 }
                             )
                         },
