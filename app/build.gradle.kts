@@ -6,6 +6,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.parcelize")
     id("com.google.devtools.ksp")
     id("androidx.room")
+    id("io.sentry.android.gradle")
 }
 
 val releaseKeystorePath = System.getenv("ARIAI_RELEASE_KEYSTORE_FILE")
@@ -188,4 +189,21 @@ dependencies {
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+// Sentry: upload the R8 mapping so release stack traces are readable.
+// The upload runs only when SENTRY_AUTH_TOKEN is set (CI release jobs). Without it, the plugin
+// only generates the build UUID and nothing leaves the machine.
+// The SDK version comes from our own dependency above, so the plugin must not install another one.
+sentry {
+    val sentryToken = (System.getenv("SENTRY_AUTH_TOKEN") ?: "").trim()
+    org.set("ariai-ys")
+    projectName.set("ariai")
+    authToken.set(sentryToken)
+    includeProguardMapping.set(true)
+    autoUploadProguardMapping.set(sentryToken.isNotEmpty())
+    uploadNativeSymbols.set(false)
+    includeSourceContext.set(false)
+    tracingInstrumentation { enabled.set(false) }
+    autoInstallation { enabled.set(false) }
 }
