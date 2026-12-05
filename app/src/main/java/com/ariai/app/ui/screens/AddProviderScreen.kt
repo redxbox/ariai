@@ -705,7 +705,12 @@ fun AddProviderScreen(
 @Composable
 private fun ModelRow(model: AIModel, color: Color, onEdit: () -> Unit, onRemove: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+        // Tapping the row opens the capability sheet, the same as the pencil button.
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onEdit)
+            .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)
+            .testTag("provider-model-row"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -724,6 +729,8 @@ private fun ModelRow(model: AIModel, color: Color, onEdit: () -> Unit, onRemove:
                 if (model.supportsVideoInput) add(Triple(tx("Video input"), AriAccentSoft, AriAccent))
                 if (model.supportsFunctionCalling) add(Triple(tx("Tools"), AriAccentSoft, AriAccent))
                 if (model.supportsImageGen) add(Triple(tx("Image"), AriTagAmberBg, AriTagAmberFg))
+                if (model.supportsVideoGen) add(Triple(tx("Video output"), AriTagAmberBg, AriTagAmberFg))
+                if (model.supportsAudioGen) add(Triple(tx("Audio output"), AriTagAmberBg, AriTagAmberFg))
                 if ("google_search" in model.builtInTools) add(Triple(tx("Search"), AriTagAmberBg, AriTagAmberFg))
                 if ("url_context" in model.builtInTools) add(Triple("URL", AriTagAmberBg, AriTagAmberFg))
             }
