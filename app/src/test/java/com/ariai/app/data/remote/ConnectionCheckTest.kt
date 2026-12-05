@@ -21,10 +21,10 @@ class ConnectionCheckTest {
             apiKeyNeedsReentry = true
         )
 
-        val result = checkConnection(provider) {
+        val result = checkConnection(provider, fetch = {
             fetched = true
             emptyList()
-        }
+        })
 
         assertFalse(fetched)
         assertTrue(result is ConnectionResult.Failed)
@@ -42,9 +42,9 @@ class ConnectionCheckTest {
             apiKey = "test-key"
         )
 
-        val result = checkConnection(provider) {
+        val result = checkConnection(provider, fetch = {
             throw IOException("API Error 401: Invalid API key")
-        }
+        })
 
         assertTrue(result is ConnectionResult.Failed)
         result as ConnectionResult.Failed
