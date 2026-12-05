@@ -183,12 +183,7 @@ internal fun GenerationWorkCard(
                 }
             }
             if (stages.isNotEmpty()) {
-                Column(
-                    modifier = Modifier.testTag("chat-generation-stages"),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    stages.forEach { stage -> GenerationStageRow(stage) }
-                }
+                GenerationThinkingLines(stages)
             }
             if (steps.isNotEmpty()) {
                 Row(
@@ -374,31 +369,40 @@ private fun formatGenerationDuration(totalSeconds: Long): String {
     }
 }
 
+/**
+ * Thinking lines, ChatGPT-style: only the last few steps show. The newest step is
+ * bold and full strength, the active one shimmers, and older steps fade out.
+ */
 @Composable
-private fun GenerationStageRow(stage: GenerationStage) {
-    val text = tx(stage.label)
-    Row(
-        modifier = Modifier.testTag("chat-generation-stage"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp)
+private fun GenerationThinkingLines(stages: List<GenerationStage>) {
+    val visible = stages.filter { it.state != GenerationStageState.PENDING }.takeLast(3)
+    Column(
+        modifier = Modifier.testTag("chat-generation-stages"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        when (stage.state) {
-            GenerationStageState.DONE -> Icon(
-                Icons.Default.Check,
-                contentDescription = null,
-                tint = AriTileGreenInk,
-                modifier = Modifier.size(14.dp)
-            )
-            GenerationStageState.ACTIVE -> PulsingWorkDot()
-            GenerationStageState.PENDING -> Box(
-                modifier = Modifier.size(8.dp).clip(CircleShape).background(AriLine)
-            )
+        visible.forEachIndexed { index, stage ->
+            val age = visible.size - 1 - index
+            val text = tx(stage.label)
+            val isNewest = age == 0
+            val alpha = when (age) {
+                0 -> 1f
+                1 -> 0.55f
+                else -> 0.3f
+            }
+            if (stage.state == GenerationStageState.ACTIVE) {
+                ShimmerStatusText(
+                    text = text,
+                    modifier = Modifier.testTag("chat-generation-stage")
+                )
+            } else {
+                Text(
+                    text,
+                    modifier = Modifier.testTag("chat-generation-stage"),
+                    color = Ink.copy(alpha = alpha),
+                    fontSize = 13.sp,
+                    fontWeight = if (isNewest) FontWeight.SemiBold else FontWeight.Normal
+                )
+            }
         }
-        Text(
-            text,
-            color = if (stage.state == GenerationStageState.PENDING) Muted.copy(alpha = 0.7f) else Ink,
-            fontSize = 12.sp,
-            fontWeight = if (stage.state == GenerationStageState.ACTIVE) FontWeight.Medium else FontWeight.Normal
-        )
     }
 }
