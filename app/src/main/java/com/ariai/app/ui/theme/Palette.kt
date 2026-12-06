@@ -15,7 +15,9 @@ data class AriPalette(
     val tint: Color,
     val fold: Color,
     val onAccent: Color,
-    val icy: Color
+    val icy: Color,
+    /** Brand accent: buttons, switches, selected states and links. */
+    val accent: Color
 )
 
 val LightAriPalette = AriPalette(
@@ -28,7 +30,8 @@ val LightAriPalette = AriPalette(
     tint = Color(0xFFEEF2F4),
     fold = Color(0xFFDCE2E6),
     onAccent = Color(0xFFFFFFFF),
-    icy = Color(0xFF9DD2FE)
+    icy = Color(0xFFD3E3FD),
+    accent = Color(0xFF1A9CB6)
 )
 
 val DarkAriPalette = AriPalette(
@@ -40,7 +43,8 @@ val DarkAriPalette = AriPalette(
     tint = Color(0xFF1E262B),
     fold = Color(0xFF313D44),
     onAccent = Color(0xFF0E1215),
-    icy = Color(0xFF1E4262)
+    icy = Color(0xFF1E4262),
+    accent = Color(0xFF1A9CB6)
 )
 
 val LocalAriPalette = staticCompositionLocalOf { LightAriPalette }
