@@ -24,7 +24,9 @@ private data class StoredModel(
     val supportsAudioGen: Boolean = false,
     val supportsAudioInput: Boolean = false,
     val supportsVideoInput: Boolean = false,
-    val capabilityOverridden: Boolean = false
+    val capabilityOverridden: Boolean = false,
+    val enabled: Boolean = true,
+    val supportsReasoning: Boolean = true
 ) {
     fun toModel(): AIModel? {
         val modelId = id.trim().takeIf(String::isNotBlank) ?: return null
@@ -46,7 +48,9 @@ private data class StoredModel(
             supportsAudioGen = supportsAudioGen,
             supportsAudioInput = supportsAudioInput,
             supportsVideoInput = supportsVideoInput,
-            capabilityOverridden = capabilityOverridden
+            capabilityOverridden = capabilityOverridden,
+            enabled = enabled,
+            supportsReasoning = supportsReasoning
         )
     }
 
@@ -69,7 +73,9 @@ private data class StoredModel(
             supportsAudioGen = model.supportsAudioGen,
             supportsAudioInput = model.supportsAudioInput,
             supportsVideoInput = model.supportsVideoInput,
-            capabilityOverridden = model.capabilityOverridden
+            capabilityOverridden = model.capabilityOverridden,
+            enabled = model.enabled,
+            supportsReasoning = model.supportsReasoning
         )
     }
 }

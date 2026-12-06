@@ -713,7 +713,7 @@ fun NewChatScreen(
 
     if (showModelSheet) {
         ModelPickerWorkspace(
-            providers = providers,
+            providers = providers.map { p -> p.copy(models = p.models.filter { it.enabled }) },
             recentModelKeys = recentModelKeys,
             selectedProviderId = selectedProviderId,
             selectedModelId = selectedModel,

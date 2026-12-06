@@ -897,6 +897,8 @@ class AIClient(
         functionTools: List<ChatFunctionTool> = emptyList(),
         allowUrlContext: Boolean = true
     ): RequestBody {
+        val effectiveReasoning =
+            if (provider.models.firstOrNull { it.id == modelId }?.supportsReasoning == false) ReasoningLevel.OFF else reasoning
         val lastMessage = messages.lastOrNull()
         val mediaInput = mediaInputFor(provider, modelId)
         val requestJson = when (provider.type) {
@@ -989,14 +991,14 @@ class AIClient(
                     generationConfig = GeminiGenerationConfig(
                         temperature = temperature.coerceIn(0f, 2f).toDouble(),
                         topP = topP.coerceIn(0f, 1f).toDouble(),
-                        thinkingConfig = reasoning.geminiBudget?.takeIf { it > 0 }?.let(::GeminiThinkingConfig)
+                        thinkingConfig = effectiveReasoning.geminiBudget?.takeIf { it > 0 }?.let(::GeminiThinkingConfig)
                     ),
                     tools = tools
                 ).toProviderJsonObject(GeminiGenerateContentRequest.serializer())
             }
 
             ProviderType.ANTHROPIC -> {
-                val budget = reasoning.budgetTokens
+                val budget = effectiveReasoning.budgetTokens
                 val thinking = budget != null && budget > 0
                 val anthropicTools = buildList {
                     if (nativeSearch) add(AnthropicTool(type = "web_search_20250305", name = "web_search"))
@@ -1171,7 +1173,7 @@ class AIClient(
                     streamOptions = if (isStream && provider.type == ProviderType.OPENAI && endpointHost.equals("api.openai.com", ignoreCase = true)) {
                         OpenAiStreamOptions(includeUsage = true)
                     } else null,
-                    reasoningEffort = reasoning.effort,
+                    reasoningEffort = effectiveReasoning.effort,
                     plugins = if (nativeSearch && provider.baseUrl.contains("openrouter.ai")) listOf(OpenAiPlugin(id = "web")) else null,
                     tools = tools,
                     toolChoice = if (functionTools.isNotEmpty()) "auto" else null

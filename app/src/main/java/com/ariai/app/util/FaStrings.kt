@@ -143,6 +143,8 @@ internal val faStrings: Map<String, String> = mapOf(
         "The model did not call the test tool" to "مدل ابزار آزمایشی را فراخوانی نکرد",
         "No answer within 30 seconds" to "در ۳۰ ثانیه پاسخی نیامد",
         "Empty answer" to "پاسخ خالی بود",
+        "Reasoning" to "استدلال",
+        "Disabled models stay in the provider but are hidden from the chat model picker." to "مدل غیرفعال در ارائه‌دهنده می‌ماند ولی در انتخاب مدل چت دیده نمی‌شود.",
         "Get started in 3 steps" to "شروع کار در ۳ مرحله",
         "Add an AI provider" to "یک ارائه‌دهنده‌ی هوش مصنوعی اضافه کنید",
         "OpenAI, Gemini, Claude, Ollama or any compatible API" to "OpenAI، Gemini، Claude، Ollama یا هر API سازگار",

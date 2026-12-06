@@ -41,6 +41,7 @@ internal fun ModelCapabilitiesDialog(
     var audioIn by remember(model.id) { mutableStateOf(model.supportsAudioInput) }
     var videoIn by remember(model.id) { mutableStateOf(model.supportsVideoInput) }
     var tools by remember(model.id) { mutableStateOf(model.supportsFunctionCalling) }
+    var reasoning by remember(model.id) { mutableStateOf(model.supportsReasoning) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -61,6 +62,7 @@ internal fun ModelCapabilitiesDialog(
                 CapabilitySwitch(tx("Audio input"), audioIn) { audioIn = it }
                 CapabilitySwitch(tx("Video input"), videoIn) { videoIn = it }
                 CapabilitySwitch(tx("Tools"), tools) { tools = it }
+                CapabilitySwitch(tx("Reasoning"), reasoning) { reasoning = it }
             }
         },
         confirmButton = {
@@ -75,6 +77,7 @@ internal fun ModelCapabilitiesDialog(
                         supportsAudioInput = audioIn,
                         supportsVideoInput = videoIn,
                         supportsFunctionCalling = tools,
+                        supportsReasoning = reasoning,
                         capabilityOverridden = true
                     )
                 )

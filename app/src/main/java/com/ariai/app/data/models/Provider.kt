@@ -75,7 +75,11 @@ data class AIModel(
     /** Model accepts video input (from provider metadata: input_modalities). */
     val supportsVideoInput: Boolean = false,
     /** The user edited this model's capabilities by hand; API refreshes must not overwrite them. */
-    val capabilityOverridden: Boolean = false
+    val capabilityOverridden: Boolean = false,
+    /** Disabled models stay in the provider but are hidden from the chat model picker. */
+    val enabled: Boolean = true,
+    /** When false, no reasoning/thinking parameters are sent to this model. */
+    val supportsReasoning: Boolean = true
 ) : Parcelable
 
 fun getDefaultModelsForType(type: ProviderType, providerId: String): List<AIModel> {

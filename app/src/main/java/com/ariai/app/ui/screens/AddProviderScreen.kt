@@ -655,6 +655,7 @@ fun AddProviderScreen(
                             ModelRow(
                                 model = model,
                                 color = AriInk,
+                                onToggle = { on -> models = models.map { if (it.id == model.id) it.copy(enabled = on) else it } },
                                 onEdit = { editingModel = model },
                                 onRemove = { models = models.filterNot { it.id == model.id } }
                             )
@@ -703,7 +704,13 @@ fun AddProviderScreen(
 
 
 @Composable
-private fun ModelRow(model: AIModel, color: Color, onEdit: () -> Unit, onRemove: () -> Unit) {
+private fun ModelRow(
+    model: AIModel,
+    color: Color,
+    onToggle: (Boolean) -> Unit,
+    onEdit: () -> Unit,
+    onRemove: () -> Unit
+) {
     Row(
         // Tapping the row opens the capability sheet, the same as the pencil button.
         modifier = Modifier
@@ -721,7 +728,14 @@ private fun ModelRow(model: AIModel, color: Color, onEdit: () -> Unit, onRemove:
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(model.displayName, fontWeight = FontWeight.Medium, fontSize = 14.sp, color = AriInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                model.displayName,
+                fontWeight = FontWeight.Medium,
+                fontSize = 14.sp,
+                color = if (model.enabled) AriInk else AriMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             Text(model.id, fontSize = 11.sp, color = AriMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val tags = buildList {
                 if (model.supportsVision) add(Triple(tx("Vision"), AriAccentSoft, AriAccent))
@@ -729,6 +743,7 @@ private fun ModelRow(model: AIModel, color: Color, onEdit: () -> Unit, onRemove:
                 if (model.supportsVideoInput) add(Triple(tx("Video input"), AriAccentSoft, AriAccent))
                 if (model.supportsFunctionCalling) add(Triple(tx("Tools"), AriAccentSoft, AriAccent))
                 if (model.supportsImageGen) add(Triple(tx("Image"), AriTagAmberBg, AriTagAmberFg))
+                if (model.supportsReasoning) add(Triple(tx("Reasoning"), AriAccentSoft, AriAccent))
                 if (model.supportsVideoGen) add(Triple(tx("Video output"), AriTagAmberBg, AriTagAmberFg))
                 if (model.supportsAudioGen) add(Triple(tx("Audio output"), AriTagAmberBg, AriTagAmberFg))
                 if ("google_search" in model.builtInTools) add(Triple(tx("Search"), AriTagAmberBg, AriTagAmberFg))
@@ -740,6 +755,12 @@ private fun ModelRow(model: AIModel, color: Color, onEdit: () -> Unit, onRemove:
                 }
             }
         }
+        Switch(
+            checked = model.enabled,
+            onCheckedChange = onToggle,
+            modifier = Modifier.testTag("provider-model-enabled"),
+            colors = SwitchDefaults.colors(checkedTrackColor = AriAccent)
+        )
         IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
             Icon(Icons.Default.Edit, contentDescription = tx("Edit capabilities"), tint = AriMuted, modifier = Modifier.size(18.dp))
         }
@@ -811,7 +832,9 @@ internal fun mergeFetched(current: List<AIModel>, fetched: List<AIModel>): List<
                 builtInTools = old.builtInTools,
                 headers = old.headers,
                 customBody = old.customBody,
-                outputsText = old.outputsText && fresh.outputsText
+                outputsText = old.outputsText && fresh.outputsText,
+                enabled = old.enabled,
+                supportsReasoning = old.supportsReasoning
             )
         } else if (old.capabilityOverridden) {
             // The user set these by hand, so the refreshed API data must not undo them.
@@ -827,11 +850,19 @@ internal fun mergeFetched(current: List<AIModel>, fetched: List<AIModel>): List<
                 outputsText = old.outputsText,
                 supportsAudioInput = old.supportsAudioInput,
                 supportsVideoInput = old.supportsVideoInput,
+                supportsReasoning = old.supportsReasoning,
+                enabled = old.enabled,
                 capabilityOverridden = true
             )
         } else {
             // Capability flags come from the fresh fetch; only request customization is retained.
-            fresh.copy(builtInTools = old.builtInTools, headers = old.headers, customBody = old.customBody)
+            fresh.copy(
+                builtInTools = old.builtInTools,
+                headers = old.headers,
+                customBody = old.customBody,
+                enabled = old.enabled,
+                supportsReasoning = old.supportsReasoning
+            )
         }
     }
     val customOnly = current.filter { it.isCustom && fetched.none { fresh -> fresh.id == it.id } }
