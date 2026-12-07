@@ -36,6 +36,9 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
+private val RESPONSES_TOOLS_UNSUPPORTED =
+    "Response API mode cannot run custom tools yet. Turn it off for this model in its settings."
+
 class AIClient(
     private val oauthSessionManager: OAuthSessionManager? = null
 ) {
@@ -104,6 +107,9 @@ class AIClient(
         allowUrlContext: Boolean = true,
         onUsage: (TokenUsage) -> Unit = {}
     ): Flow<String> {
+        if (isResponsesMode(provider, modelId)) {
+            return responsesTextFlow(provider, messages, modelId, systemPrompt, temperature, topP, reasoning, stream)
+        }
         val reportedUsage = AtomicReference<TokenUsage?>(null)
         val reportUsage: (JSONObject) -> Unit = { json ->
             parseTokenUsage(json, provider.type)?.let { update ->
@@ -300,6 +306,11 @@ class AIClient(
         nativeSearch: Boolean = false,
         allowUrlContext: Boolean = true
     ): AgentStep {
+        if (isResponsesMode(provider, modelId)) {
+            if (tools.isNotEmpty()) throw IOException(RESPONSES_TOOLS_UNSUPPORTED)
+            val text = responsesNonStreaming(provider, messages, modelId, systemPrompt, temperature, topP, reasoning)
+            return AgentStep(text = text, toolCalls = emptyList())
+        }
         val preparedMessages = prepareMessagesForModel(provider, modelId, messages)
         val request = Request.Builder()
             .url(buildChatUrl(provider, modelId, forceNonStream = true))
@@ -373,6 +384,18 @@ class AIClient(
         allowUrlContext: Boolean = true,
         onUsage: (TokenUsage) -> Unit = {}
     ): Flow<AgentStepStreamEvent> {
+        if (isResponsesMode(provider, modelId)) {
+            if (tools.isNotEmpty()) return flow<AgentStepStreamEvent> { throw IOException(RESPONSES_TOOLS_UNSUPPORTED) }
+            return flow<AgentStepStreamEvent> {
+                val text = StringBuilder()
+                responsesTextFlow(provider, messages, modelId, systemPrompt, temperature, topP, reasoning, stream)
+                    .collect { delta ->
+                        text.append(delta)
+                        emit(AgentStepStreamEvent.TextDelta(delta))
+                    }
+                emit(AgentStepStreamEvent.Completed(AgentStep(text.toString(), emptyList())))
+            }
+        }
         if (!stream) return flow {
             val step = chatCompletionStep(
                 provider, messages, modelId, systemPrompt, tools, temperature, topP,
@@ -878,7 +901,123 @@ class AIClient(
             }
             ProviderType.ANTHROPIC -> "${base.removeSuffix("/v1")}/v1/messages"
             else -> {
-                "$base/chat/completions"
+                if (isResponsesMode(provider, modelId)) "$base/responses" else "$base/chat/completions"
+            }
+        }
+    }
+
+    private fun responsesTextFlow(
+        provider: Provider,
+        messages: List<ChatMessage>,
+        modelId: String,
+        systemPrompt: String?,
+        temperature: Float,
+        topP: Float,
+        reasoning: ReasoningLevel,
+        stream: Boolean
+    ): Flow<String> {
+        if (!stream) {
+            return flow { emit(responsesNonStreaming(provider, messages, modelId, systemPrompt, temperature, topP, reasoning)) }
+        }
+        return callbackFlow {
+            val body = buildResponsesBody(provider, messages, modelId, systemPrompt, temperature, topP, reasoning, stream = true)
+            val request = Request.Builder()
+                .url(buildChatUrl(provider, modelId))
+                .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .header("Content-Type", "application/json")
+                .header("Accept", "text/event-stream, application/json")
+                .addProviderHeaders(provider, modelId)
+                .build()
+            val eventSource = EventSources.createFactory(client).newEventSource(
+                request,
+                object : EventSourceListener() {
+                    override fun onOpen(eventSource: EventSource, response: Response) {
+                        if (!response.isSuccessful) {
+                            close(IOException("API Error ${response.code}: ${response.message}"))
+                            eventSource.cancel()
+                        }
+                    }
+
+                    override fun onEvent(eventSource: EventSource, id: String?, type: String?, data: String) {
+                        if (data.trim() == "[DONE]") {
+                            close()
+                            eventSource.cancel()
+                            return
+                        }
+                        try {
+                            val json = JSONObject(data)
+                            if (json.optString("type") == "error" || json.has("error")) {
+                                val error = json.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
+                                    ?: "Provider returned an error"
+                                close(IOException(error))
+                                eventSource.cancel()
+                                return
+                            }
+                            when (json.optString("type")) {
+                                "response.output_text.delta" -> {
+                                    val delta = json.optString("delta")
+                                    if (delta.isNotEmpty() && trySend(delta).isFailure) eventSource.cancel()
+                                }
+                                "response.completed", "response.incomplete" -> {
+                                    close()
+                                    eventSource.cancel()
+                                }
+                            }
+                        } catch (e: Exception) {
+                            com.ariai.app.util.AppLog.warn(e, "Response API event parse")
+                        }
+                    }
+
+                    override fun onClosed(eventSource: EventSource) {
+                        close()
+                    }
+
+                    override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
+                        val responseError = runCatching {
+                            response?.body?.readUtf8AtMost(HttpBodyLimits.ERROR_BYTES)?.take(500).orEmpty()
+                        }.getOrDefault("")
+                        val message = when {
+                            response != null && !response.isSuccessful -> "API Error ${response.code}: ${responseError.ifBlank { response.message }}"
+                            responseError.isNotBlank() -> responseError
+                            else -> t?.message ?: "Streaming request failed"
+                        }
+                        response?.close()
+                        eventSource.cancel()
+                        close(IOException(message, t))
+                    }
+                }
+            )
+            awaitClose { eventSource.cancel() }
+        }
+    }
+
+    private suspend fun responsesNonStreaming(
+        provider: Provider,
+        messages: List<ChatMessage>,
+        modelId: String,
+        systemPrompt: String?,
+        temperature: Float,
+        topP: Float,
+        reasoning: ReasoningLevel
+    ): String {
+        val body = buildResponsesBody(provider, messages, modelId, systemPrompt, temperature, topP, reasoning, stream = false)
+        val request = Request.Builder()
+            .url(buildChatUrl(provider, modelId))
+            .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .header("Content-Type", "application/json")
+            .addProviderHeaders(provider, modelId)
+            .build()
+        return withContext(Dispatchers.IO) {
+            client.newCall(request).execute().use { received ->
+                val raw = received.body?.readUtf8AtMost(HttpBodyLimits.JSON_BYTES).orEmpty()
+                if (!received.isSuccessful) {
+                    throw IOException("API Error ${received.code}: ${raw.ifBlank { received.message }.take(500)}")
+                }
+                if (raw.isBlank()) throw IOException("Empty response from API")
+                val json = JSONObject(raw)
+                val error = json.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
+                if (error != null) throw IOException(error)
+                parseResponsesText(json).ifBlank { throw IOException("The provider returned no text response") }
             }
         }
     }

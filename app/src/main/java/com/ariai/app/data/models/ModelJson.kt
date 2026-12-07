@@ -26,7 +26,8 @@ private data class StoredModel(
     val supportsVideoInput: Boolean = false,
     val capabilityOverridden: Boolean = false,
     val enabled: Boolean = true,
-    val supportsReasoning: Boolean = true
+    val supportsReasoning: Boolean = true,
+    val useResponseApi: Boolean = false
 ) {
     fun toModel(): AIModel? {
         val modelId = id.trim().takeIf(String::isNotBlank) ?: return null
@@ -50,7 +51,8 @@ private data class StoredModel(
             supportsVideoInput = supportsVideoInput,
             capabilityOverridden = capabilityOverridden,
             enabled = enabled,
-            supportsReasoning = supportsReasoning
+            supportsReasoning = supportsReasoning,
+            useResponseApi = useResponseApi
         )
     }
 
@@ -75,7 +77,8 @@ private data class StoredModel(
             supportsVideoInput = model.supportsVideoInput,
             capabilityOverridden = model.capabilityOverridden,
             enabled = model.enabled,
-            supportsReasoning = model.supportsReasoning
+            supportsReasoning = model.supportsReasoning,
+            useResponseApi = model.useResponseApi
         )
     }
 }

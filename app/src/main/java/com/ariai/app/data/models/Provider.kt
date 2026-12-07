@@ -79,7 +79,9 @@ data class AIModel(
     /** Disabled models stay in the provider but are hidden from the chat model picker. */
     val enabled: Boolean = true,
     /** When false, no reasoning/thinking parameters are sent to this model. */
-    val supportsReasoning: Boolean = true
+    val supportsReasoning: Boolean = true,
+    /** Send chat through the OpenAI Response API (`/responses`) instead of Chat Completions. */
+    val useResponseApi: Boolean = false
 ) : Parcelable
 
 fun getDefaultModelsForType(type: ProviderType, providerId: String): List<AIModel> {

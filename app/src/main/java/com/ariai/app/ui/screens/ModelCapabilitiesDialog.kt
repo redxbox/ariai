@@ -42,6 +42,7 @@ internal fun ModelCapabilitiesDialog(
     var videoIn by remember(model.id) { mutableStateOf(model.supportsVideoInput) }
     var tools by remember(model.id) { mutableStateOf(model.supportsFunctionCalling) }
     var reasoning by remember(model.id) { mutableStateOf(model.supportsReasoning) }
+    var responseApi by remember(model.id) { mutableStateOf(model.useResponseApi) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -63,6 +64,8 @@ internal fun ModelCapabilitiesDialog(
                 CapabilitySwitch(tx("Video input"), videoIn) { videoIn = it }
                 CapabilitySwitch(tx("Tools"), tools) { tools = it }
                 CapabilitySwitch(tx("Reasoning"), reasoning) { reasoning = it }
+                // Only OpenAI and OpenAI-compatible providers use this; other providers ignore it.
+                CapabilitySwitch(tx("Response API"), responseApi) { responseApi = it }
             }
         },
         confirmButton = {
@@ -78,6 +81,7 @@ internal fun ModelCapabilitiesDialog(
                         supportsVideoInput = videoIn,
                         supportsFunctionCalling = tools,
                         supportsReasoning = reasoning,
+                        useResponseApi = responseApi,
                         capabilityOverridden = true
                     )
                 )
