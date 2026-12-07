@@ -145,6 +145,8 @@ internal val faStrings: Map<String, String> = mapOf(
         "Empty answer" to "پاسخ خالی بود",
         "Reasoning" to "استدلال",
         "Disabled models stay in the provider but are hidden from the chat model picker." to "مدل غیرفعال در ارائه‌دهنده می‌ماند ولی در انتخاب مدل چت دیده نمی‌شود.",
+        "Configuration" to "پیکربندی",
+        "Advanced Settings" to "تنظیمات پیشرفته",
         "Get started in 3 steps" to "شروع کار در ۳ مرحله",
         "Add an AI provider" to "یک ارائه‌دهنده‌ی هوش مصنوعی اضافه کنید",
         "OpenAI, Gemini, Claude, Ollama or any compatible API" to "OpenAI، Gemini، Claude، Ollama یا هر API سازگار",

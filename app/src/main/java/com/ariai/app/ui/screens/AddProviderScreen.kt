@@ -386,7 +386,7 @@ fun AddProviderScreen(
                     onToggle = { enabled = it }
                 )
                 SegmentedTabs(
-                    labels = listOf(tx("Connection"), tx("Models")),
+                    labels = listOf(tx("Configuration"), tx("Models"), tx("Advanced Settings")),
                     selected = tab,
                     onSelect = { tab = it }
                 )
@@ -547,8 +547,8 @@ fun AddProviderScreen(
                     }
                 }
             }
-
-
+            } else if (tab == 2) {
+            // Advanced settings tab: custom headers and body. Collapsed card kept for the same layout.
             // Advanced: collapsed by default. Headers and body are sent to every model of this provider.
             item {
                 Surface(
@@ -596,7 +596,7 @@ fun AddProviderScreen(
                 }
             }
 
-            } else {
+            } else if (tab == 1) {
             // Models: one grouped list. Fetch fills it from the API; rows can be removed.
             item {
                 Surface(
