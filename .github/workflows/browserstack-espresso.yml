@@ -1,0 +1,114 @@
+name: BrowserStack Espresso
+
+# Runs the androidTest suite on real Android devices in BrowserStack App Automate.
+# Needs two repository secrets: BROWSERSTACK_USERNAME and BROWSERSTACK_ACCESS_KEY.
+# Without them the job logs a notice and passes, so it never blocks other workflows.
+
+on:
+  workflow_dispatch:
+    inputs:
+      device:
+        description: 'BrowserStack device (Device-OS), e.g. Google Pixel 7-13.0'
+        required: false
+        default: 'Google Pixel 7-13.0'
+  push:
+    branches: [ "arena/01a0af9c-ariai" ]
+    paths:
+      - '.github/workflows/browserstack-espresso.yml'
+
+concurrency:
+  group: browserstack-espresso-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  espresso:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
+      BROWSERSTACK_ACCESS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
+      BS_DEVICE: ${{ inputs.device || 'Google Pixel 7-13.0' }}
+    steps:
+    - name: Check BrowserStack secrets
+      id: secrets
+      run: |
+        if [ -z "$BROWSERSTACK_USERNAME" ] || [ -z "$BROWSERSTACK_ACCESS_KEY" ]; then
+          echo "::notice title=BrowserStack skipped::Add BROWSERSTACK_USERNAME and BROWSERSTACK_ACCESS_KEY in repository secrets to run this job."
+          echo "ready=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - uses: actions/checkout@v7
+      if: steps.secrets.outputs.ready == 'true'
+
+    - name: Set up JDK 17
+      if: steps.secrets.outputs.ready == 'true'
+      uses: actions/setup-java@v6
+      with:
+        java-version: '17'
+        distribution: 'temurin'
+        cache: gradle
+
+    - name: Setup Gradle
+      if: steps.secrets.outputs.ready == 'true'
+      uses: gradle/actions/setup-gradle@v6
+      with:
+        gradle-version: 8.13
+
+    - name: Build app and Espresso test APKs
+      if: steps.secrets.outputs.ready == 'true'
+      run: |
+        chmod +x gradlew
+        ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace
+
+    - name: Upload app and test suite to BrowserStack
+      if: steps.secrets.outputs.ready == 'true'
+      id: upload
+      run: |
+        set -euo pipefail
+        APP=app/build/outputs/apk/debug/app-debug.apk
+        TEST=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+        test -f "$APP" && test -f "$TEST"
+        AUTH="$BROWSERSTACK_USERNAME:$BROWSERSTACK_ACCESS_KEY"
+        APP_URL=$(curl -sS -u "$AUTH" -X POST "https://api-cloud.browserstack.com/app-automate/espresso/v2/app" -F "file=@$APP" | python3 -c 'import json,sys; print(json.load(sys.stdin)["app_url"])')
+        TEST_URL=$(curl -sS -u "$AUTH" -X POST "https://api-cloud.browserstack.com/app-automate/espresso/v2/test-suite" -F "file=@$TEST" | python3 -c 'import json,sys; print(json.load(sys.stdin)["test_suite_url"])')
+        echo "app_url=$APP_URL" >> "$GITHUB_OUTPUT"
+        echo "test_url=$TEST_URL" >> "$GITHUB_OUTPUT"
+
+    - name: Start Espresso build
+      if: steps.secrets.outputs.ready == 'true'
+      id: build
+      env:
+        APP_URL: ${{ steps.upload.outputs.app_url }}
+        TEST_URL: ${{ steps.upload.outputs.test_url }}
+      run: |
+        set -euo pipefail
+        BODY=$(python3 -c 'import json,os; print(json.dumps({"app": os.environ["APP_URL"], "testSuite": os.environ["TEST_URL"], "devices": [os.environ["BS_DEVICE"]], "project": "AriAi", "customBuildName": os.environ.get("GITHUB_SHA", "")[:12]}))')
+        RESP=$(curl -sS -u "$BROWSERSTACK_USERNAME:$BROWSERSTACK_ACCESS_KEY" -X POST "https://api-cloud.browserstack.com/app-automate/espresso/v2/build" -H "Content-Type: application/json" -d "$BODY")
+        echo "$RESP"
+        BUILD_ID=$(echo "$RESP" | python3 -c 'import json,sys; print(json.load(sys.stdin)["build_id"])')
+        echo "build_id=$BUILD_ID" >> "$GITHUB_OUTPUT"
+
+    - name: Wait for results
+      if: steps.secrets.outputs.ready == 'true'
+      env:
+        BUILD_ID: ${{ steps.build.outputs.build_id }}
+      run: |
+        set -uo pipefail
+        for i in $(seq 1 80); do
+          JSON=$(curl -sS -u "$BROWSERSTACK_USERNAME:$BROWSERSTACK_ACCESS_KEY" "https://api-cloud.browserstack.com/app-automate/espresso/v2/builds/$BUILD_ID")
+          STATUS=$(echo "$JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status","unknown"))' 2>/dev/null || echo unknown)
+          echo "[$i] status=$STATUS"
+          case "$STATUS" in
+            queued|running|pending|unknown|"") sleep 30 ;;
+            *)
+              echo "$JSON" | python3 -m json.tool | head -c 6000
+              echo "Build dashboard: https://app-automate.browserstack.com/dashboard"
+              if [ "$STATUS" = "passed" ]; then exit 0; fi
+              echo "::error title=BrowserStack Espresso::Build finished with status '$STATUS'. See the dashboard for logs and videos."
+              exit 1 ;;
+          esac
+        done
+        echo "::error title=BrowserStack Espresso::Timed out waiting for build $BUILD_ID"
+        exit 1
