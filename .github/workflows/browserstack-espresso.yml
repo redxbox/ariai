@@ -85,9 +85,14 @@ jobs:
       run: |
         set -euo pipefail
         BODY=$(python3 -c 'import json,os; print(json.dumps({"app": os.environ["APP_URL"], "testSuite": os.environ["TEST_URL"], "devices": [os.environ["BS_DEVICE"]], "project": "AriAi", "customBuildName": os.environ.get("GITHUB_SHA", "")[:12]}))')
-        RESP=$(curl -sS -u "$BROWSERSTACK_USERNAME:$BROWSERSTACK_ACCESS_KEY" -X POST "https://api-cloud.browserstack.com/app-automate/espresso/v2/build" -H "Content-Type: application/json" -d "$BODY")
-        echo "$RESP"
-        BUILD_ID=$(echo "$RESP" | python3 -c 'import json,sys; print(json.load(sys.stdin)["build_id"])')
+        echo "Request body: $BODY"
+        HTTP_OUT=$(curl -sS -w '\nHTTP_CODE=%{http_code}' -u "$BROWSERSTACK_USERNAME:$BROWSERSTACK_ACCESS_KEY" -X POST "https://api-cloud.browserstack.com/app-automate/espresso/v2/build" -H "Content-Type: application/json" -d "$BODY" || true)
+        echo "$HTTP_OUT"
+        BUILD_ID=$(echo "$HTTP_OUT" | sed '/^HTTP_CODE=/d' | python3 -c 'import json,sys; print(json.load(sys.stdin).get("build_id",""))' 2>/dev/null || true)
+        if [ -z "$BUILD_ID" ]; then
+          echo "::error title=BrowserStack build not started::$(echo "$HTTP_OUT" | tr '\n' ' ' | cut -c1-500)"
+          exit 1
+        fi
         echo "build_id=$BUILD_ID" >> "$GITHUB_OUTPUT"
 
     - name: Wait for results
