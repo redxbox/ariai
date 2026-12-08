@@ -1067,6 +1067,19 @@ class AppViewModel(
     )
 
     /** Reuses a stored user turn when retrying/regenerating; it never inserts a duplicate. */
+    /** The configured local search service and its key, or null when local search does not apply. */
+    private fun resolveLocalSearchKey(searchMode: SearchMode, provider: Provider): Pair<String, String>? {
+        if (!(searchMode == SearchMode.LOCAL || (searchMode == SearchMode.MODEL && !supportsNativeSearch(provider)))) return null
+        return resolveSearchProviderKey(searchKeys.value, searchProvider.value)?.let { name ->
+            val apiKey = searchKeys.value[name].orEmpty()
+            if (searchProviderTypeForKey(name) == SearchProviderType.BING || apiKey.isNotBlank()) {
+                name to apiKey
+            } else {
+                null
+            }
+        }
+    }
+
     private fun sendMessageInternal(
         content: String,
         attachments: List<Attachment>,
@@ -1123,18 +1136,7 @@ class AppViewModel(
             return false
         }
 
-        val localSearchKey = if (searchMode == SearchMode.LOCAL || (searchMode == SearchMode.MODEL && !supportsNativeSearch(provider))) {
-            resolveSearchProviderKey(searchKeys.value, searchProvider.value)?.let { name ->
-                val apiKey = searchKeys.value[name].orEmpty()
-                if (searchProviderTypeForKey(name) == SearchProviderType.BING || apiKey.isNotBlank()) {
-                    name to apiKey
-                } else {
-                    null
-                }
-            }
-        } else {
-            null
-        }
+        val localSearchKey = resolveLocalSearchKey(searchMode, provider)
         if (searchMode == SearchMode.LOCAL && requestContent.isNotBlank() && localSearchKey == null) {
             postImmediateError(tx("The selected search service needs an API key. Configure it in Web Search settings."))
             return false
