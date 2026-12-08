@@ -15,6 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+      DONATION_CRYPTO_ADDRESS: ${{ secrets.DONATION_CRYPTO_ADDRESS }}
+      DONATION_CRYPTO_NETWORK: ${{ secrets.DONATION_CRYPTO_NETWORK }}
     steps:
       - name: Check out source
         uses: actions/checkout@v7

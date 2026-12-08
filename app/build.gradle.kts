@@ -57,6 +57,17 @@ android {
             ?: ""
         buildConfigField("String", "SENTRY_DSN", "\"$sentryDsn\"")
 
+        // Crypto donation details come from CI secrets DONATION_CRYPTO_ADDRESS and
+        // DONATION_CRYPTO_NETWORK. Empty means the donate option is hidden in the app.
+        val donationAddress = (System.getenv("DONATION_CRYPTO_ADDRESS") ?: "").trim()
+            .takeIf { it.length in 20..120 && it.all { c -> c.isLetterOrDigit() } }
+            ?: ""
+        val donationNetwork = (System.getenv("DONATION_CRYPTO_NETWORK") ?: "").trim()
+            .filter { it.isLetterOrDigit() || it == ' ' || it == '-' || it == '(' || it == ')' || it == '/' }
+            .take(40)
+        buildConfigField("String", "DONATION_CRYPTO_ADDRESS", "\"$donationAddress\"")
+        buildConfigField("String", "DONATION_CRYPTO_NETWORK", "\"$donationNetwork\"")
+
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true

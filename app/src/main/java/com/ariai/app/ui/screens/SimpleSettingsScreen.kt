@@ -53,6 +53,8 @@ fun SimpleSettingsScreen(
     onPrivacyPolicyClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    var showDonation by remember { mutableStateOf(false) }
+    if (showDonation) DonationDialog(onDismiss = { showDonation = false })
     Box(modifier = modifier.fillMaxSize().background(AriPaper)) {
         Scaffold(
             containerColor = Color.Transparent,
@@ -137,6 +139,17 @@ fun SimpleSettingsScreen(
                             subtitle = "${tx("Version")} ${BuildConfig.VERSION_NAME}",
                             onClick = onAboutClick
                         )
+                        if (donationAddressConfigured) {
+                            HorizontalDivider(color = AriLine.copy(alpha = 0.65f))
+                            SimpleRow(
+                                icon = Icons.Default.Favorite,
+                                tint = AriMenuInk,
+                                iconBackground = AriTileBlue,
+                                title = tx("Support AriAi"),
+                                subtitle = tx("Optional crypto donation"),
+                                onClick = { showDonation = true }
+                            )
+                        }
                         HorizontalDivider(color = AriLine.copy(alpha = 0.65f))
                         SimpleRow(
                             icon = Icons.Default.Policy,

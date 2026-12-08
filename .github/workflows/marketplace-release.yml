@@ -16,6 +16,8 @@ jobs:
     timeout-minutes: 60
     env:
       SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+      DONATION_CRYPTO_ADDRESS: ${{ secrets.DONATION_CRYPTO_ADDRESS }}
+      DONATION_CRYPTO_NETWORK: ${{ secrets.DONATION_CRYPTO_NETWORK }}
       SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
       ARIAI_RELEASE_KEYSTORE_FILE: ${{ github.workspace }}/release.keystore
       ARIAI_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
