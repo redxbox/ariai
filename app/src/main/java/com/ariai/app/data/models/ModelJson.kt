@@ -27,7 +27,8 @@ private data class StoredModel(
     val capabilityOverridden: Boolean = false,
     val enabled: Boolean = true,
     val supportsReasoning: Boolean = true,
-    val useResponseApi: Boolean = false
+    val useResponseApi: Boolean = false,
+    val includeHistoryReasoning: Boolean = false
 ) {
     fun toModel(): AIModel? {
         val modelId = id.trim().takeIf(String::isNotBlank) ?: return null
@@ -52,7 +53,8 @@ private data class StoredModel(
             capabilityOverridden = capabilityOverridden,
             enabled = enabled,
             supportsReasoning = supportsReasoning,
-            useResponseApi = useResponseApi
+            useResponseApi = useResponseApi,
+            includeHistoryReasoning = includeHistoryReasoning
         )
     }
 
@@ -78,7 +80,8 @@ private data class StoredModel(
             capabilityOverridden = model.capabilityOverridden,
             enabled = model.enabled,
             supportsReasoning = model.supportsReasoning,
-            useResponseApi = model.useResponseApi
+            useResponseApi = model.useResponseApi,
+            includeHistoryReasoning = model.includeHistoryReasoning
         )
     }
 }

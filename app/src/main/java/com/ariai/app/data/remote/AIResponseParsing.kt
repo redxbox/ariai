@@ -175,7 +175,10 @@ internal fun parseAgentStep(json: JSONObject, providerType: ProviderType): Agent
                 arguments = legacyCall.optString("arguments", "{}").ifBlank { "{}" }
             )
         }
-        AgentStep(text, calls, usage)
+        val reasoning = message.optString("reasoning_content").takeIf { it.isNotEmpty() }
+            ?: message.optString("reasoning").takeIf { it.isNotEmpty() }
+            ?: ""
+        AgentStep(text, calls, usage, reasoning)
     }
     }
 }

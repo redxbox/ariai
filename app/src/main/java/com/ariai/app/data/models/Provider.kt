@@ -81,7 +81,9 @@ data class AIModel(
     /** When false, no reasoning/thinking parameters are sent to this model. */
     val supportsReasoning: Boolean = true,
     /** Send chat through the OpenAI Response API (`/responses`) instead of Chat Completions. */
-    val useResponseApi: Boolean = false
+    val useResponseApi: Boolean = false,
+    /** Send earlier replies' reasoning text back to this model (OpenAI-compatible chat only). */
+    val includeHistoryReasoning: Boolean = false
 ) : Parcelable
 
 fun getDefaultModelsForType(type: ProviderType, providerId: String): List<AIModel> {

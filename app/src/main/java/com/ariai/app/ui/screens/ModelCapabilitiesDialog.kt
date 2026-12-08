@@ -43,6 +43,7 @@ internal fun ModelCapabilitiesDialog(
     var tools by remember(model.id) { mutableStateOf(model.supportsFunctionCalling) }
     var reasoning by remember(model.id) { mutableStateOf(model.supportsReasoning) }
     var responseApi by remember(model.id) { mutableStateOf(model.useResponseApi) }
+    var historyReasoning by remember(model.id) { mutableStateOf(model.includeHistoryReasoning) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -66,6 +67,7 @@ internal fun ModelCapabilitiesDialog(
                 CapabilitySwitch(tx("Reasoning"), reasoning) { reasoning = it }
                 // Only OpenAI and OpenAI-compatible providers use this; other providers ignore it.
                 CapabilitySwitch(tx("Response API"), responseApi) { responseApi = it }
+                CapabilitySwitch(tx("Include History Reasoning"), historyReasoning) { historyReasoning = it }
             }
         },
         confirmButton = {
@@ -82,6 +84,7 @@ internal fun ModelCapabilitiesDialog(
                         supportsFunctionCalling = tools,
                         supportsReasoning = reasoning,
                         useResponseApi = responseApi,
+                        includeHistoryReasoning = historyReasoning,
                         capabilityOverridden = true
                     )
                 )

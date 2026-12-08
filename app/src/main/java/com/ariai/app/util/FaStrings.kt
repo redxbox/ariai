@@ -154,6 +154,7 @@ internal val faStrings: Map<String, String> = mapOf(
         "Network" to "شبکه",
         "Donations are optional and do not unlock anything." to "کمک مالی اختیاری است و چیزی را قفل‌گشایی نمی‌کند.",
         "Copy address" to "کپی آدرس",
+        "Include History Reasoning" to "ارسال استدلال پیام‌های قبلی",
         "Get started in 3 steps" to "شروع کار در ۳ مرحله",
         "Add an AI provider" to "یک ارائه‌دهنده‌ی هوش مصنوعی اضافه کنید",
         "OpenAI, Gemini, Claude, Ollama or any compatible API" to "OpenAI، Gemini، Claude، Ollama یا هر API سازگار",

@@ -1290,7 +1290,11 @@ class AIClient(
                                 function = OpenAiToolCallFunction(name = call.name, arguments = call.arguments)
                             )
                         }.takeIf { it.isNotEmpty() }
-                        add(OpenAiChatMessage(role = role, content = content, toolCalls = calls))
+                        val historyReasoning = if (
+                            message.role == MessageRole.ASSISTANT &&
+                            provider.models.firstOrNull { it.id == modelId }?.includeHistoryReasoning == true
+                        ) message.reasoning?.takeIf { it.isNotBlank() } else null
+                        add(OpenAiChatMessage(role = role, content = content, toolCalls = calls, reasoningContent = historyReasoning))
                     }
                 }
                 val endpointHost = runCatching { java.net.URI(provider.baseUrl).host }.getOrNull()

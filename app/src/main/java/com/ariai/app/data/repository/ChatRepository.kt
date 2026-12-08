@@ -22,7 +22,7 @@ sealed interface AgentChatEvent {
     data object ClearTextPreview : AgentChatEvent
     data object CommitTextPreview : AgentChatEvent
     data class ToolProgress(val update: ToolExecutionUpdate) : AgentChatEvent
-    data class Completed(val answer: String) : AgentChatEvent
+    data class Completed(val answer: String, val reasoning: String = "") : AgentChatEvent
 }
 
 class ChatRepository(
@@ -470,6 +470,7 @@ class ChatRepository(
         val toolBudget = ((contextWindow.coerceAtLeast(4096).toLong() * 3L) / 2L)
             .coerceAtMost(20_000L).toInt()
         val loop = com.ariai.app.data.remote.AgentLoop(maxSteps = maxSteps, maxTotalToolChars = toolBudget)
+        val reasoningParts = StringBuilder()
         val answer = loop.runStreaming(
             initialMessages = readyMessages,
             tools = tools,
@@ -545,9 +546,10 @@ class ChatRepository(
             if (step.text.isBlank() && step.toolCalls.isEmpty()) {
                 throw java.io.IOException("The provider returned neither a reply nor a tool call")
             }
+            if (step.reasoning.isNotBlank()) reasoningParts.append(step.reasoning)
             step
         }
-        send(AgentChatEvent.Completed(answer))
+        send(AgentChatEvent.Completed(answer, reasoningParts.toString()))
     }.flowOn(Dispatchers.IO)
 
     fun streamChat(

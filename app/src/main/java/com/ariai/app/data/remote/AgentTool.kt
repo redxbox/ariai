@@ -47,7 +47,9 @@ data class ToolExecutionUpdate(
 data class AgentStep(
     val text: String,
     val toolCalls: List<ToolCall>,
-    val usage: TokenUsage? = null
+    val usage: TokenUsage? = null,
+    /** Reasoning text the provider returned (OpenAI-compatible `reasoning_content`). Never shown as the answer. */
+    val reasoning: String = ""
 )
 
 /** A bounded, sequential tool loop: model -> tools -> model, returning only the final text. */

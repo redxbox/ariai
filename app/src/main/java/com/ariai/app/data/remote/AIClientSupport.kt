@@ -190,10 +190,12 @@ internal class AgentStepStreamAccumulator(private val providerType: ProviderType
     fun finish(): AgentStep = AgentStep(
         text = text.toString(),
         toolCalls = toolCalls.values.mapNotNull { it.toToolCall() },
-        usage = accumulatedUsage
+        usage = accumulatedUsage,
+        reasoning = reasoningText.toString()
     )
 
     private val text = StringBuilder()
+    private val reasoningText = StringBuilder()
 
     private fun consumeOpenAi(json: JSONObject): String {
         val choices = json.optJSONArray("choices") ?: return ""
@@ -201,6 +203,8 @@ internal class AgentStepStreamAccumulator(private val providerType: ProviderType
         for (choiceIndex in 0 until choices.length()) {
             val choice = choices.optJSONObject(choiceIndex) ?: continue
             val part = choice.optJSONObject("delta") ?: choice.optJSONObject("message") ?: continue
+            (part.optString("reasoning_content").takeIf { it.isNotEmpty() } ?: part.optString("reasoning").takeIf { it.isNotEmpty() })
+                ?.let { reasoningText.append(it) }
             val chunk = streamText(part.opt("content"))
             if (chunk.isNotEmpty()) {
                 text.append(chunk)

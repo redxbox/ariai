@@ -1309,6 +1309,7 @@ class AppViewModel(
                 // Appending to a String per chunk copies the whole reply each time; the buffer appends in place.
                 val responseBuffer = StringBuilder()
                 var streamedPreview = ""
+                var finalReasoning = ""
                 val requestModelId = targetModelId ?: "openai"
                 val responseUsage = AtomicReference<TokenUsage?>(null)
                 val recordUsage: (TokenUsage) -> Unit = responseUsage::set
@@ -1548,6 +1549,7 @@ class AppViewModel(
                                     // The final accumulated step is authoritative; it also covers
                                     // providers that completed without sending incremental text events.
                                     fullResponse = event.answer
+                                    finalReasoning = event.reasoning
                                     streamedPreview = ""
                                     setSendStreamingContent(generation, fullResponse)
                                 }
@@ -1566,7 +1568,8 @@ class AppViewModel(
                         content = fullResponse,
                         modelId = requestModelId,
                         providerId = provider.id,
-                        usage = responseUsage.get()
+                        usage = responseUsage.get(),
+                        reasoning = finalReasoning.takeIf { it.isNotBlank() }
                     )
                     if (!repository.saveMessage(assistantMessage)) {
                         postAssistantError(chatId, tx("Could not save the reply. Please try again."), userMessage.id)

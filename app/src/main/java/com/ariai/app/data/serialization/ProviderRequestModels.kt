@@ -27,7 +27,8 @@ internal data class OpenAiChatMessage(
     val content: JsonElement,
     val name: String? = null,
     @SerialName("tool_call_id") val toolCallId: String? = null,
-    @SerialName("tool_calls") val toolCalls: List<OpenAiToolCall>? = null
+    @SerialName("tool_calls") val toolCalls: List<OpenAiToolCall>? = null,
+    @SerialName("reasoning_content") val reasoningContent: String? = null
 )
 
 @Serializable

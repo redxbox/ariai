@@ -835,7 +835,8 @@ internal fun mergeFetched(current: List<AIModel>, fetched: List<AIModel>): List<
                 outputsText = old.outputsText && fresh.outputsText,
                 enabled = old.enabled,
                 supportsReasoning = old.supportsReasoning,
-                useResponseApi = old.useResponseApi
+                useResponseApi = old.useResponseApi,
+                includeHistoryReasoning = old.includeHistoryReasoning
             )
         } else if (old.capabilityOverridden) {
             // The user set these by hand, so the refreshed API data must not undo them.
@@ -853,6 +854,7 @@ internal fun mergeFetched(current: List<AIModel>, fetched: List<AIModel>): List<
                 supportsVideoInput = old.supportsVideoInput,
                 supportsReasoning = old.supportsReasoning,
                 useResponseApi = old.useResponseApi,
+                includeHistoryReasoning = old.includeHistoryReasoning,
                 enabled = old.enabled,
                 capabilityOverridden = true
             )
@@ -864,7 +866,8 @@ internal fun mergeFetched(current: List<AIModel>, fetched: List<AIModel>): List<
                 customBody = old.customBody,
                 enabled = old.enabled,
                 supportsReasoning = old.supportsReasoning,
-                useResponseApi = old.useResponseApi
+                useResponseApi = old.useResponseApi,
+                includeHistoryReasoning = old.includeHistoryReasoning
             )
         }
     }
