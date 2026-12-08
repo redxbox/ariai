@@ -1037,7 +1037,7 @@ class AIClient(
         nativeSearch: Boolean,
         functionTools: List<ChatFunctionTool>,
         allowUrlContext: Boolean
-    ): JsonObject {
+    ): JsonObject = run {
             val contents = messages.mapNotNull { message ->
                 if (message.role == MessageRole.SYSTEM) return@mapNotNull null
                 val parts = buildList {
@@ -1143,7 +1143,7 @@ class AIClient(
         effectiveReasoning: ReasoningLevel,
         nativeSearch: Boolean,
         functionTools: List<ChatFunctionTool>
-    ): JsonObject {
+    ): JsonObject = run {
             val budget = effectiveReasoning.budgetTokens
             val thinking = budget != null && budget > 0
             val anthropicTools = buildList {
@@ -1242,7 +1242,7 @@ class AIClient(
         mediaInput: MediaInputSupport,
         nativeSearch: Boolean,
         functionTools: List<ChatFunctionTool>
-    ): JsonObject {
+    ): JsonObject = run {
             val actualModel = modelId.ifBlank { "gpt-4o-mini" }
             val openAiMessages = buildList {
                 if (systemPrompt != null && systemPrompt.isNotBlank()) {
