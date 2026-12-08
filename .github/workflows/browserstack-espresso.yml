@@ -44,8 +44,7 @@ jobs:
       run: |
         CODE=$(curl -sS -o /tmp/bs_plan.json -w '%{http_code}' -u "$BROWSERSTACK_USERNAME:$BROWSERSTACK_ACCESS_KEY" "https://api-cloud.browserstack.com/app-automate/plan.json" || echo 000)
         echo "Plan check HTTP $CODE (username length ${#BROWSERSTACK_USERNAME}, access key length ${#BROWSERSTACK_ACCESS_KEY})"
-        head -c 400 /tmp/bs_plan.json || true
-        echo
+        echo "::notice title=BrowserStack plan::$(tr -d '\n' < /tmp/bs_plan.json | cut -c1-600)"
         if [ "$CODE" != "200" ]; then
           echo "::error title=BrowserStack credentials::Plan check returned HTTP $CODE. Re-enter BROWSERSTACK_USERNAME and BROWSERSTACK_ACCESS_KEY exactly as shown in BrowserStack settings."
           exit 1
@@ -85,6 +84,7 @@ jobs:
         AUTH="$BROWSERSTACK_USERNAME:$BROWSERSTACK_ACCESS_KEY"
         APP_URL=$(curl -sS -u "$AUTH" -X POST "https://api-cloud.browserstack.com/app-automate/espresso/v2/app" -F "file=@$APP" | python3 -c 'import json,sys; print(json.load(sys.stdin)["app_url"])')
         TEST_URL=$(curl -sS -u "$AUTH" -X POST "https://api-cloud.browserstack.com/app-automate/espresso/v2/test-suite" -F "file=@$TEST" | python3 -c 'import json,sys; print(json.load(sys.stdin)["test_suite_url"])')
+        echo "::notice title=BrowserStack upload::app_url=${APP_URL:0:12}... test_url=${TEST_URL:0:12}..."
         echo "app_url=$APP_URL" >> "$GITHUB_OUTPUT"
         echo "test_url=$TEST_URL" >> "$GITHUB_OUTPUT"
 
