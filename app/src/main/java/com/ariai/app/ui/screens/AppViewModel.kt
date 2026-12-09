@@ -1066,6 +1066,98 @@ class AppViewModel(
         onUserMessageSaved = onUserMessageSaved
     )
 
+    /**
+     * Routes image, audio and video modes, and text-mode selections of media-only models, away from chat.
+     * Returns true when the turn was handled here and the text path must not run.
+     */
+    private suspend fun dispatchMediaTurn(
+        chatId: String,
+        mode: ChatMode,
+        provider: Provider,
+        current: com.ariai.app.data.models.AIModel?,
+        content: String,
+        attachments: List<Attachment>,
+        userMessageId: String,
+        generation: Long
+    ): Boolean {
+        when (mode) {
+            ChatMode.IMAGE -> {
+                if (content.isBlank()) {
+                    postAssistantError(chatId, tx("Describe the image you want, or explain how the attached image should change."), userMessageId)
+                    return true
+                }
+                // Only a model flagged for image output generates; nothing else is guessed.
+                val found = findImageModel(provider)
+                if (found == null) {
+                    postAssistantError(chatId, tx("No image model found. Add an image model, or fetch the models in provider settings."), userMessageId)
+                    return true
+                }
+                val source = attachments.firstImageFile()
+                if (attachments.any { it.type == AttachmentType.IMAGE } && source == null) {
+                    postAssistantError(chatId, tx("The attached image is no longer available. Please attach it again."), userMessageId)
+                    return true
+                }
+                generateImageReply(
+                    chatId, found.first, found.second.id, content, source,
+                    retryForMessageId = userMessageId, generation = generation
+                )
+                return true
+            }
+            ChatMode.AUDIO -> {
+                if (attachments.isNotEmpty()) {
+                    postAssistantError(chatId, tx("Photos and videos are not used in audio mode. Switch to text mode to send them."), userMessageId)
+                    return true
+                }
+                val found = findModel(provider) { it.supportsAudioGen }
+                if (found == null) {
+                    postAssistantError(chatId, tx("No audio model found. Fetch the models of a provider that has one."), userMessageId)
+                    return true
+                }
+                generateAudioReply(chatId, found.first, found.second.id, content, userMessageId, generation)
+                return true
+            }
+            ChatMode.VIDEO -> {
+                if (attachments.isNotEmpty()) {
+                    postAssistantError(chatId, tx("Photos and videos are not used in video mode yet. Switch to text mode to send them."), userMessageId)
+                    return true
+                }
+                val found = findModel(provider) { it.supportsVideoGen }
+                if (found == null) {
+                    postAssistantError(chatId, "⚠️ No video model found. Fetch the models of a provider that has one.", userMessageId)
+                    return true
+                }
+                generateVideoReply(chatId, found.first, found.second.id, content, userMessageId, generation)
+                return true
+            }
+            ChatMode.TEXT -> if (current != null && current.supportsAudioGen && !current.outputsText) {
+                // Audio-only model selected in text mode: generate audio instead of calling chat.
+                generateAudioReply(chatId, provider, current.id, content, userMessageId, generation)
+                return true
+            } else if (current != null && current.supportsVideoGen && !current.outputsText) {
+                // Video-only model selected in text mode: generate a video instead of calling chat.
+                generateVideoReply(chatId, provider, current.id, content, userMessageId, generation)
+                return true
+            } else if (current != null && current.supportsImageGen && !current.outputsText) {
+                // Image-only model: text cannot work, so it generates an image.
+                if (content.isBlank()) {
+                    postAssistantError(chatId, tx("Describe the image you want, or explain how the attached image should change."), userMessageId)
+                    return true
+                }
+                val source = attachments.firstImageFile()
+                if (attachments.any { it.type == AttachmentType.IMAGE } && source == null) {
+                    postAssistantError(chatId, tx("The attached image is no longer available. Please attach it again."), userMessageId)
+                    return true
+                }
+                generateImageReply(
+                    chatId, provider, current.id, content, source,
+                    retryForMessageId = userMessageId, generation = generation
+                )
+                return true
+            }
+        }
+        return false
+    }
+
     /** Reuses a stored user turn when retrying/regenerating; it never inserts a duplicate. */
     /** The configured local search service and its key, or null when local search does not apply. */
     /** Connects enabled MCP servers for one turn and adds their tools; failures are reported per server. */
@@ -1320,81 +1412,16 @@ class AppViewModel(
                 }
                 val current = provider.models.firstOrNull { it.id == targetModelId }
                 // Images are always sent; the model answers or returns its own error.
-                when (_chatModes.value[chatId] ?: ChatMode.TEXT) {
-                    ChatMode.IMAGE -> {
-                        if (sentContent.isBlank()) {
-                            postAssistantError(chatId, tx("Describe the image you want, or explain how the attached image should change."), userMessage.id)
-                            return@launchSendJob
-                        }
-                        // Only a model flagged for image output generates; nothing else is guessed.
-                        val found = findImageModel(provider)
-                        if (found == null) {
-                            postAssistantError(chatId, tx("No image model found. Add an image model, or fetch the models in provider settings."), userMessage.id)
-                            return@launchSendJob
-                        }
-                        val source = sentAttachments.firstImageFile()
-                        if (sentAttachments.any { it.type == AttachmentType.IMAGE } && source == null) {
-                            postAssistantError(chatId, tx("The attached image is no longer available. Please attach it again."), userMessage.id)
-                            return@launchSendJob
-                        }
-                        generateImageReply(
-                            chatId, found.first, found.second.id, sentContent, source,
-                            retryForMessageId = userMessage.id, generation = generation
-                        )
-                        return@launchSendJob
-                    }
-                    ChatMode.AUDIO -> {
-                        if (sentAttachments.isNotEmpty()) {
-                            postAssistantError(chatId, tx("Photos and videos are not used in audio mode. Switch to text mode to send them."), userMessage.id)
-                            return@launchSendJob
-                        }
-                        val found = findModel(provider) { it.supportsAudioGen }
-                        if (found == null) {
-                            postAssistantError(chatId, tx("No audio model found. Fetch the models of a provider that has one."), userMessage.id)
-                            return@launchSendJob
-                        }
-                        generateAudioReply(chatId, found.first, found.second.id, sentContent, userMessage.id, generation)
-                        return@launchSendJob
-                    }
-                    ChatMode.VIDEO -> {
-                        if (sentAttachments.isNotEmpty()) {
-                            postAssistantError(chatId, tx("Photos and videos are not used in video mode yet. Switch to text mode to send them."), userMessage.id)
-                            return@launchSendJob
-                        }
-                        val found = findModel(provider) { it.supportsVideoGen }
-                        if (found == null) {
-                            postAssistantError(chatId, "⚠️ No video model found. Fetch the models of a provider that has one.", userMessage.id)
-                            return@launchSendJob
-                        }
-                        generateVideoReply(chatId, found.first, found.second.id, sentContent, userMessage.id, generation)
-                        return@launchSendJob
-                    }
-                    ChatMode.TEXT -> if (current != null && current.supportsAudioGen && !current.outputsText) {
-                        // Audio-only model selected in text mode: generate audio instead of calling chat.
-                        generateAudioReply(chatId, provider, current.id, sentContent, userMessage.id, generation)
-                        return@launchSendJob
-                    } else if (current != null && current.supportsVideoGen && !current.outputsText) {
-                        // Video-only model selected in text mode: generate a video instead of calling chat.
-                        generateVideoReply(chatId, provider, current.id, sentContent, userMessage.id, generation)
-                        return@launchSendJob
-                    } else if (current != null && current.supportsImageGen && !current.outputsText) {
-                        // Image-only model: text cannot work, so it generates an image.
-                        if (sentContent.isBlank()) {
-                            postAssistantError(chatId, tx("Describe the image you want, or explain how the attached image should change."), userMessage.id)
-                            return@launchSendJob
-                        }
-                        val source = sentAttachments.firstImageFile()
-                        if (sentAttachments.any { it.type == AttachmentType.IMAGE } && source == null) {
-                            postAssistantError(chatId, tx("The attached image is no longer available. Please attach it again."), userMessage.id)
-                            return@launchSendJob
-                        }
-                        generateImageReply(
-                            chatId, provider, current.id, sentContent, source,
-                            retryForMessageId = userMessage.id, generation = generation
-                        )
-                        return@launchSendJob
-                    }
-                }
+                if (dispatchMediaTurn(
+                        chatId = chatId,
+                        mode = _chatModes.value[chatId] ?: ChatMode.TEXT,
+                        provider = provider,
+                        current = current,
+                        content = sentContent,
+                        attachments = sentAttachments,
+                        userMessageId = userMessage.id,
+                        generation = generation
+                    )) return@launchSendJob
 
                 // Search and URL access are exposed as tools for the model to use only when needed.
                 // This avoids pre-searching every message and lets the same turn return a researched answer.
