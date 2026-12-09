@@ -1068,6 +1068,100 @@ class AppViewModel(
 
     /** Reuses a stored user turn when retrying/regenerating; it never inserts a duplicate. */
     /** The configured local search service and its key, or null when local search does not apply. */
+    /** Connects enabled MCP servers for one turn and adds their tools; failures are reported per server. */
+    private suspend fun connectMcpToolsForTurn(
+        chatId: String,
+        generation: Long,
+        servers: List<McpServerItem>,
+        connections: MutableList<MCPConnection>,
+        tools: MutableList<ChatFunctionTool>
+    ) {
+        var remainingMcpTools = MAX_MCP_TOOLS_PER_TURN
+        servers.asSequence()
+            .filter { it.enabled && it.allowedToolNames.isNotEmpty() }
+            .take(MAX_MCP_SERVERS_PER_TURN)
+            .forEach { server ->
+            if (remainingMcpTools <= 0) return@forEach
+            _mcpServerRuntime.update { states ->
+                states + (server.id to McpServerRuntimeState(isConnecting = true))
+            }
+            val connectionProgressId = "mcp-connection:${server.id}"
+            val connectionStartedAt = System.nanoTime()
+            var requestServer = server
+            try {
+                publishToolExecutionUpdate(
+                    chatId,
+                    generation,
+                    ToolExecutionUpdate(connectionProgressId, "Connecting to MCP", ToolExecutionPhase.CALLING)
+                )
+                yield()
+                publishToolExecutionUpdate(
+                    chatId,
+                    generation,
+                    ToolExecutionUpdate(connectionProgressId, "Connecting to MCP", ToolExecutionPhase.RUNNING)
+                )
+                requestServer = serverForMcpRequest(server)
+                val connection = mcpClient.connect(requestServer)
+                connections += connection
+                val discovered = connection.asChatFunctionTools(server.allowedToolNames).take(remainingMcpTools)
+                tools.addAll(discovered)
+                remainingMcpTools -= discovered.size
+                val connectionElapsedMs = ((System.nanoTime() - connectionStartedAt) / 1_000_000L).coerceAtLeast(0L)
+                publishToolExecutionUpdate(
+                    chatId,
+                    generation,
+                    ToolExecutionUpdate(
+                        connectionProgressId,
+                        "Connecting to MCP",
+                        ToolExecutionPhase.COMPLETED,
+                        connectionElapsedMs
+                    )
+                )
+                _mcpServerRuntime.update { states ->
+                    states + (server.id to McpServerRuntimeState(
+                        toolNames = connection.tools.map { it.displayName }.take(MAX_MCP_TOOLS_PER_TURN),
+                        checkedAtMillis = System.currentTimeMillis()
+                    ))
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                val connectionElapsedMs = ((System.nanoTime() - connectionStartedAt) / 1_000_000L).coerceAtLeast(0L)
+                publishToolExecutionUpdate(
+                    chatId,
+                    generation,
+                    ToolExecutionUpdate(
+                        connectionProgressId,
+                        "Connecting to MCP",
+                        ToolExecutionPhase.CANCELLED,
+                        connectionElapsedMs
+                    )
+                )
+                _mcpServerRuntime.update { states ->
+                    val state = states[server.id] ?: McpServerRuntimeState()
+                    states + (server.id to state.copy(isConnecting = false))
+                }
+                throw cancelled
+            } catch (failure: Exception) {
+                val connectionElapsedMs = ((System.nanoTime() - connectionStartedAt) / 1_000_000L).coerceAtLeast(0L)
+                publishToolExecutionUpdate(
+                    chatId,
+                    generation,
+                    ToolExecutionUpdate(
+                        connectionProgressId,
+                        "Connecting to MCP",
+                        ToolExecutionPhase.FAILED,
+                        connectionElapsedMs
+                    )
+                )
+                _mcpServerRuntime.update { states ->
+                    states + (server.id to McpServerRuntimeState(
+                        error = safeMcpFailure(failure, requestServer.authSecret),
+                        checkedAtMillis = System.currentTimeMillis()
+                    ))
+                }
+            }
+        }
+    }
+
     private fun resolveLocalSearchKey(searchMode: SearchMode, provider: Provider): Pair<String, String>? {
         if (!(searchMode == SearchMode.LOCAL || (searchMode == SearchMode.MODEL && !supportsNativeSearch(provider)))) return null
         return resolveSearchProviderKey(searchKeys.value, searchProvider.value)?.let { name ->
@@ -1360,91 +1454,7 @@ class AppViewModel(
                         githubRepository?.let { repo ->
                             tools.addAll(DefaultAgentTools.githubRepository(repo, githubRepositoryClient))
                         }
-                        if (allowMcp) {
-                            var remainingMcpTools = MAX_MCP_TOOLS_PER_TURN
-                            mcpServers.value.asSequence()
-                                .filter { it.enabled && it.allowedToolNames.isNotEmpty() }
-                                .take(MAX_MCP_SERVERS_PER_TURN)
-                                .forEach { server ->
-                                if (remainingMcpTools <= 0) return@forEach
-                                _mcpServerRuntime.update { states ->
-                                    states + (server.id to McpServerRuntimeState(isConnecting = true))
-                                }
-                                val connectionProgressId = "mcp-connection:${server.id}"
-                                val connectionStartedAt = System.nanoTime()
-                                var requestServer = server
-                                try {
-                                    publishToolExecutionUpdate(
-                                        chatId,
-                                        generation,
-                                        ToolExecutionUpdate(connectionProgressId, "Connecting to MCP", ToolExecutionPhase.CALLING)
-                                    )
-                                    yield()
-                                    publishToolExecutionUpdate(
-                                        chatId,
-                                        generation,
-                                        ToolExecutionUpdate(connectionProgressId, "Connecting to MCP", ToolExecutionPhase.RUNNING)
-                                    )
-                                    requestServer = serverForMcpRequest(server)
-                                    val connection = mcpClient.connect(requestServer)
-                                    mcpConnectionsForTurn += connection
-                                    val discovered = connection.asChatFunctionTools(server.allowedToolNames).take(remainingMcpTools)
-                                    tools.addAll(discovered)
-                                    remainingMcpTools -= discovered.size
-                                    val connectionElapsedMs = ((System.nanoTime() - connectionStartedAt) / 1_000_000L).coerceAtLeast(0L)
-                                    publishToolExecutionUpdate(
-                                        chatId,
-                                        generation,
-                                        ToolExecutionUpdate(
-                                            connectionProgressId,
-                                            "Connecting to MCP",
-                                            ToolExecutionPhase.COMPLETED,
-                                            connectionElapsedMs
-                                        )
-                                    )
-                                    _mcpServerRuntime.update { states ->
-                                        states + (server.id to McpServerRuntimeState(
-                                            toolNames = connection.tools.map { it.displayName }.take(MAX_MCP_TOOLS_PER_TURN),
-                                            checkedAtMillis = System.currentTimeMillis()
-                                        ))
-                                    }
-                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                    val connectionElapsedMs = ((System.nanoTime() - connectionStartedAt) / 1_000_000L).coerceAtLeast(0L)
-                                    publishToolExecutionUpdate(
-                                        chatId,
-                                        generation,
-                                        ToolExecutionUpdate(
-                                            connectionProgressId,
-                                            "Connecting to MCP",
-                                            ToolExecutionPhase.CANCELLED,
-                                            connectionElapsedMs
-                                        )
-                                    )
-                                    _mcpServerRuntime.update { states ->
-                                        val state = states[server.id] ?: McpServerRuntimeState()
-                                        states + (server.id to state.copy(isConnecting = false))
-                                    }
-                                    throw cancelled
-                                } catch (failure: Exception) {
-                                    val connectionElapsedMs = ((System.nanoTime() - connectionStartedAt) / 1_000_000L).coerceAtLeast(0L)
-                                    publishToolExecutionUpdate(
-                                        chatId,
-                                        generation,
-                                        ToolExecutionUpdate(
-                                            connectionProgressId,
-                                            "Connecting to MCP",
-                                            ToolExecutionPhase.FAILED,
-                                            connectionElapsedMs
-                                        )
-                                    )
-                                    _mcpServerRuntime.update { states ->
-                                        states + (server.id to McpServerRuntimeState(
-                                            error = safeMcpFailure(failure, requestServer.authSecret),
-                                            checkedAtMillis = System.currentTimeMillis()
-                                        ))
-                                    }
-                                }
-                            }
+                        if (allowMcp) connectMcpToolsForTurn(chatId, generation, mcpServers.value, mcpConnectionsForTurn, tools)
                         }
                         tools
                     } else emptyList()
