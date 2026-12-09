@@ -26,6 +26,18 @@ internal fun buildResponsesBody(
     reasoning: ReasoningLevel,
     stream: Boolean
 ): JSONObject {
+    val body = JSONObject()
+        .put("model", modelId)
+        .put("input", responsesInput(messages))
+        .put("stream", stream)
+        .put("store", false)
+    if (!systemPrompt.isNullOrBlank()) body.put("instructions", systemPrompt)
+    applySamplingOrReasoning(body, provider, modelId, temperature, topP, reasoning)
+    return body
+}
+
+/** Converts chat history to Response API input items. System and tool messages are not sent here. */
+private fun responsesInput(messages: List<ChatMessage>): JSONArray {
     val input = JSONArray()
     messages.forEach { message ->
         when (message.role) {
@@ -35,36 +47,46 @@ internal fun buildResponsesBody(
                 if (text.isNotBlank()) input.put(JSONObject().put("role", "assistant").put("content", text))
             }
             else -> {
-                val parts = JSONArray()
-                val text = message.promptText()
-                if (text.isNotBlank()) parts.put(JSONObject().put("type", "input_text").put("text", text))
-                message.imageParts().forEach { image ->
-                    parts.put(
-                        JSONObject()
-                            .put("type", "input_image")
-                            .put("image_url", "data:${image.mimeType};base64,${image.base64Data.orEmpty()}")
-                    )
-                }
+                val parts = userContentParts(message)
                 if (parts.length() > 0) input.put(JSONObject().put("role", "user").put("content", parts))
             }
         }
     }
+    return input
+}
+
+/** Text and image parts of one user message. */
+private fun userContentParts(message: ChatMessage): JSONArray {
+    val parts = JSONArray()
+    val text = message.promptText()
+    if (text.isNotBlank()) parts.put(JSONObject().put("type", "input_text").put("text", text))
+    message.imageParts().forEach { image ->
+        parts.put(
+            JSONObject()
+                .put("type", "input_image")
+                .put("image_url", "data:${image.mimeType};base64,${image.base64Data.orEmpty()}")
+        )
+    }
+    return parts
+}
+
+/** Reasoning models reject sampling settings, so temperature and top_p are sent only without an effort level. */
+private fun applySamplingOrReasoning(
+    body: JSONObject,
+    provider: Provider,
+    modelId: String,
+    temperature: Float,
+    topP: Float,
+    reasoning: ReasoningLevel
+) {
     val supportsReasoning = provider.models.firstOrNull { it.id == modelId }?.supportsReasoning != false
     val effort = if (supportsReasoning) reasoning.effort else null
-    val body = JSONObject()
-        .put("model", modelId)
-        .put("input", input)
-        .put("stream", stream)
-        .put("store", false)
-    if (!systemPrompt.isNullOrBlank()) body.put("instructions", systemPrompt)
     if (effort != null) {
         body.put("reasoning", JSONObject().put("effort", effort))
     } else {
-        // Reasoning models reject sampling settings, so they are sent only without an effort level.
         body.put("temperature", temperature.coerceIn(0f, 2f).toDouble())
         body.put("top_p", topP.coerceIn(0f, 1f).toDouble())
     }
-    return body
 }
 
 /** Text from a non-streaming Response API object. */
@@ -74,12 +96,15 @@ internal fun parseResponsesText(json: JSONObject): String {
     return buildString {
         for (i in 0 until output.length()) {
             val item = output.optJSONObject(i) ?: continue
-            if (item.optString("type") != "message") continue
-            val content = item.optJSONArray("content") ?: continue
-            for (j in 0 until content.length()) {
-                val part = content.optJSONObject(j) ?: continue
-                if (part.optString("type") == "output_text") append(part.optString("text"))
-            }
+            if (item.optString("type") == "message") appendOutputText(item)
         }
+    }
+}
+
+private fun StringBuilder.appendOutputText(item: JSONObject) {
+    val content = item.optJSONArray("content") ?: return
+    for (j in 0 until content.length()) {
+        val part = content.optJSONObject(j) ?: continue
+        if (part.optString("type") == "output_text") append(part.optString("text"))
     }
 }

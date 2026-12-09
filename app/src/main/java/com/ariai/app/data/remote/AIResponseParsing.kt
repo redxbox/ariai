@@ -110,77 +110,98 @@ internal fun parseAnthropicResponse(json: JSONObject): String {
 internal fun parseAgentStep(json: JSONObject, providerType: ProviderType): AgentStep {
     val usage = parseTokenUsage(json, providerType)
     return when (providerType) {
-    ProviderType.GEMINI -> {
-        val candidate = json.optJSONArray("candidates")?.optJSONObject(0)
-        val parts = candidate?.optJSONObject("content")?.optJSONArray("parts") ?: JSONArray()
-        val text = StringBuilder()
-        val calls = mutableListOf<ToolCall>()
-        for (index in 0 until parts.length()) {
-            val part = parts.optJSONObject(index) ?: continue
-            if (!part.optBoolean("thought", false)) text.append(part.optString("text", ""))
-            val function = part.optJSONObject("functionCall") ?: part.optJSONObject("function_call") ?: continue
-            val name = function.optString("name").takeIf { it.isNotBlank() } ?: continue
-            calls += ToolCall(
-                id = function.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
-                name = name,
-                arguments = function.optJSONObject("args")?.toString()
-                    ?: function.optJSONObject("arguments")?.toString()
-                    ?: "{}"
-            )
-        }
-        AgentStep(text.toString(), calls, usage)
+        ProviderType.GEMINI -> parseGeminiStep(json, usage)
+        ProviderType.ANTHROPIC -> parseAnthropicStep(json, usage)
+        else -> parseOpenAiStep(json, usage)
     }
-    ProviderType.ANTHROPIC -> {
-        val blocks = json.optJSONArray("content") ?: JSONArray()
-        val text = StringBuilder()
-        val calls = mutableListOf<ToolCall>()
-        for (index in 0 until blocks.length()) {
-            val block = blocks.optJSONObject(index) ?: continue
-            when (block.optString("type")) {
-                "text" -> text.append(block.optString("text", ""))
-                "tool_use" -> {
-                    val name = block.optString("name").takeIf { it.isNotBlank() } ?: continue
-                    calls += ToolCall(
-                        id = block.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
-                        name = name,
-                        arguments = block.optJSONObject("input")?.toString() ?: "{}"
-                    )
-                }
-            }
-        }
-        AgentStep(text.toString(), calls, usage)
+}
+
+private fun newCallId(): String = java.util.UUID.randomUUID().toString()
+
+private fun parseGeminiStep(json: JSONObject, usage: TokenUsage?): AgentStep {
+    val candidate = json.optJSONArray("candidates")?.optJSONObject(0)
+    val parts = candidate?.optJSONObject("content")?.optJSONArray("parts") ?: JSONArray()
+    val text = StringBuilder()
+    val calls = mutableListOf<ToolCall>()
+    for (index in 0 until parts.length()) {
+        val part = parts.optJSONObject(index) ?: continue
+        if (!part.optBoolean("thought", false)) text.append(part.optString("text", ""))
+        val function = part.optJSONObject("functionCall") ?: part.optJSONObject("function_call") ?: continue
+        val name = function.optString("name").takeIf { it.isNotBlank() } ?: continue
+        calls += ToolCall(
+            id = function.optString("id").ifBlank { newCallId() },
+            name = name,
+            arguments = geminiArguments(function)
+        )
     }
-    else -> {
-        val message = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
-            ?: return AgentStep("", emptyList(), usage)
-        val text = responseText(message.opt("content"))
-        val calls = mutableListOf<ToolCall>()
-        val toolCalls = message.optJSONArray("tool_calls") ?: JSONArray()
-        for (index in 0 until toolCalls.length()) {
-            val item = toolCalls.optJSONObject(index) ?: continue
-            val function = item.optJSONObject("function") ?: continue
-            val name = function.optString("name").takeIf { it.isNotBlank() } ?: continue
-            calls += ToolCall(
-                id = item.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
-                name = name,
-                arguments = function.optString("arguments", "{}").ifBlank { "{}" }
-            )
+    return AgentStep(text.toString(), calls, usage)
+}
+
+private fun geminiArguments(function: JSONObject): String =
+    function.optJSONObject("args")?.toString()
+        ?: function.optJSONObject("arguments")?.toString()
+        ?: "{}"
+
+private fun parseAnthropicStep(json: JSONObject, usage: TokenUsage?): AgentStep {
+    val blocks = json.optJSONArray("content") ?: JSONArray()
+    val text = StringBuilder()
+    val calls = mutableListOf<ToolCall>()
+    for (index in 0 until blocks.length()) {
+        val block = blocks.optJSONObject(index) ?: continue
+        when (block.optString("type")) {
+            "text" -> text.append(block.optString("text", ""))
+            "tool_use" -> anthropicToolCall(block)?.let { calls += it }
         }
-        val legacyCall = message.optJSONObject("function_call")
-        if (calls.isEmpty() && legacyCall != null) {
-            val name = legacyCall.optString("name")
-            if (name.isNotBlank()) calls += ToolCall(
-                id = java.util.UUID.randomUUID().toString(),
-                name = name,
-                arguments = legacyCall.optString("arguments", "{}").ifBlank { "{}" }
-            )
-        }
-        val reasoning = message.optString("reasoning_content").takeIf { it.isNotEmpty() }
-            ?: message.optString("reasoning").takeIf { it.isNotEmpty() }
-            ?: ""
-        AgentStep(text, calls, usage, reasoning)
     }
+    return AgentStep(text.toString(), calls, usage)
+}
+
+private fun anthropicToolCall(block: JSONObject): ToolCall? {
+    val name = block.optString("name").takeIf { it.isNotBlank() } ?: return null
+    return ToolCall(
+        id = block.optString("id").ifBlank { newCallId() },
+        name = name,
+        arguments = block.optJSONObject("input")?.toString() ?: "{}"
+    )
+}
+
+private fun parseOpenAiStep(json: JSONObject, usage: TokenUsage?): AgentStep {
+    val message = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+        ?: return AgentStep("", emptyList(), usage)
+    val text = responseText(message.opt("content"))
+    val calls = openAiToolCalls(message)
+    if (calls.isEmpty()) legacyFunctionCall(message)?.let { calls += it }
+    val reasoning = message.optString("reasoning_content").takeIf { it.isNotEmpty() }
+        ?: message.optString("reasoning").takeIf { it.isNotEmpty() }
+        ?: ""
+    return AgentStep(text, calls, usage, reasoning)
+}
+
+private fun openAiToolCalls(message: JSONObject): MutableList<ToolCall> {
+    val calls = mutableListOf<ToolCall>()
+    val toolCalls = message.optJSONArray("tool_calls") ?: JSONArray()
+    for (index in 0 until toolCalls.length()) {
+        val item = toolCalls.optJSONObject(index) ?: continue
+        val function = item.optJSONObject("function") ?: continue
+        val name = function.optString("name").takeIf { it.isNotBlank() } ?: continue
+        calls += ToolCall(
+            id = item.optString("id").ifBlank { newCallId() },
+            name = name,
+            arguments = function.optString("arguments", "{}").ifBlank { "{}" }
+        )
     }
+    return calls
+}
+
+/** Older `function_call` format, used only when no `tool_calls` were returned. */
+private fun legacyFunctionCall(message: JSONObject): ToolCall? {
+    val legacyCall = message.optJSONObject("function_call") ?: return null
+    val name = legacyCall.optString("name").takeIf { it.isNotBlank() } ?: return null
+    return ToolCall(
+        id = newCallId(),
+        name = name,
+        arguments = legacyCall.optString("arguments", "{}").ifBlank { "{}" }
+    )
 }
 
 internal fun responseText(value: Any?): String = when (value) {

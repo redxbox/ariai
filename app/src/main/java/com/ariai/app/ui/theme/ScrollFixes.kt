@@ -75,9 +75,6 @@ private fun ClearFocusOnUserDrag() {
 private object DragFocusSweeper {
     private class Entry {
         var count = 0
-        var downX = 0f
-        var downY = 0f
-        var cleared = false
         val managers = mutableListOf<androidx.compose.ui.focus.FocusManager>()
     }
 
@@ -88,30 +85,13 @@ private object DragFocusSweeper {
         val entry = entries.getOrPut(view) { Entry() }
         if (entry.count == 0) {
             val slop = ViewConfiguration.get(view.context).scaledTouchSlop
+            val gesture = DragGesture(slop) {
+                entry.managers.forEach { manager -> runCatching { manager.clearFocus() } }
+            }
+            // Never consume: Compose receives every event unchanged.
             view.setOnTouchListener(View.OnTouchListener { _, event ->
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        entry.downX = event.rawX
-                        entry.downY = event.rawY
-                        entry.cleared = false
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        if (!entry.cleared) {
-                            val dy = event.rawY - entry.downY
-                            val dx = event.rawX - entry.downX
-                            if (kotlin.math.abs(dy) > slop && kotlin.math.abs(dy) > kotlin.math.abs(dx)) {
-                                entry.managers.forEach { manager -> runCatching { manager.clearFocus() } }
-                                entry.cleared = true
-                            }
-                        }
-                    }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        entry.downX = 0f
-                        entry.downY = 0f
-                        entry.cleared = false
-                    }
-                }
-                false // never consume: Compose receives every event unchanged
+                gesture.onEvent(event)
+                false
             })
         }
         entry.count += 1
@@ -127,6 +107,41 @@ private object DragFocusSweeper {
             view.setOnTouchListener(null)
             entries.remove(view)
         }
+    }
+}
+
+/** Detects one vertical drag past the touch slop and reports it once per touch. */
+private class DragGesture(private val slop: Int, private val onDrag: () -> Unit) {
+    private var downX = 0f
+    private var downY = 0f
+    private var cleared = false
+
+    fun onEvent(event: MotionEvent) {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.rawX
+                downY = event.rawY
+                cleared = false
+            }
+            MotionEvent.ACTION_MOVE -> onMove(event)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> reset()
+        }
+    }
+
+    private fun onMove(event: MotionEvent) {
+        if (cleared) return
+        val dy = event.rawY - downY
+        val dx = event.rawX - downX
+        if (kotlin.math.abs(dy) > slop && kotlin.math.abs(dy) > kotlin.math.abs(dx)) {
+            onDrag()
+            cleared = true
+        }
+    }
+
+    private fun reset() {
+        downX = 0f
+        downY = 0f
+        cleared = false
     }
 }
 
