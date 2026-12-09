@@ -1158,6 +1158,44 @@ class AppViewModel(
         return false
     }
 
+    /** Builds the function tools offered to the model for one turn, gated by agent permissions and model support. */
+    private suspend fun buildFunctionTools(
+        chatId: String,
+        generation: Long,
+        current: com.ariai.app.data.models.AIModel?,
+        sentContent: String,
+        allowCalculator: Boolean,
+        allowWebSearch: Boolean,
+        allowMcp: Boolean,
+        localSearchKey: Pair<String, String>?,
+        webUrls: List<String>,
+        githubRepository: GitHubRepositoryClient.Repository?,
+        mcpConnectionsForTurn: MutableList<MCPConnection>
+    ): List<ChatFunctionTool> {
+        return if (current?.supportsFunctionCalling != false) {
+            val tools = mutableListOf<ChatFunctionTool>()
+            if (allowCalculator && shouldOfferCalculatorTool(sentContent)) tools += DefaultAgentTools.calculator()
+            if (allowWebSearch && localSearchKey != null) {
+                val searchProvider = SearchProvider(
+                    name = localSearchKey.first,
+                    type = searchProviderTypeForKey(localSearchKey.first) ?: SearchProviderType.CUSTOM,
+                    apiKey = localSearchKey.second
+                )
+                tools += DefaultAgentTools.webSearch { query ->
+                    val results = repository.searchWeb(query, searchProvider)
+                    if (results.results.isEmpty()) "No web results found for '$query'."
+                    else repository.formatSearchForLLM(results)
+                }
+            }
+            if (allowWebSearch) DefaultAgentTools.openUserUrl(webUrls, publicUrlFetcher)?.let(tools::add)
+            githubRepository?.let { repo ->
+                tools.addAll(DefaultAgentTools.githubRepository(repo, githubRepositoryClient))
+            }
+                if (allowMcp) connectMcpToolsForTurn(chatId, generation, mcpServers.value, mcpConnectionsForTurn, tools)
+                tools
+        } else emptyList()
+    }
+
     /** Reuses a stored user turn when retrying/regenerating; it never inserts a duplicate. */
     /** The configured local search service and its key, or null when local search does not apply. */
     /** Connects enabled MCP servers for one turn and adds their tools; failures are reported per server. */
@@ -1462,28 +1500,10 @@ class AppViewModel(
                     val githubRepository = if (allowWebSearch) researchTargets.githubRepository else null
                     val webUrls = userProvidedUrls.filterNot { GitHubRepositoryClient.Repository.fromUserText(it) != null }
                     val allowMcp = agentAllows(AgentTool.MCP)
-                    val functionTools: List<ChatFunctionTool> = if (current?.supportsFunctionCalling != false) {
-                        val tools = mutableListOf<ChatFunctionTool>()
-                        if (allowCalculator && shouldOfferCalculatorTool(sentContent)) tools += DefaultAgentTools.calculator()
-                        if (allowWebSearch && localSearchKey != null) {
-                            val searchProvider = SearchProvider(
-                                name = localSearchKey.first,
-                                type = searchProviderTypeForKey(localSearchKey.first) ?: SearchProviderType.CUSTOM,
-                                apiKey = localSearchKey.second
-                            )
-                            tools += DefaultAgentTools.webSearch { query ->
-                                val results = repository.searchWeb(query, searchProvider)
-                                if (results.results.isEmpty()) "No web results found for '$query'."
-                                else repository.formatSearchForLLM(results)
-                            }
-                        }
-                        if (allowWebSearch) DefaultAgentTools.openUserUrl(webUrls, publicUrlFetcher)?.let(tools::add)
-                        githubRepository?.let { repo ->
-                            tools.addAll(DefaultAgentTools.githubRepository(repo, githubRepositoryClient))
-                        }
-                        if (allowMcp) connectMcpToolsForTurn(chatId, generation, mcpServers.value, mcpConnectionsForTurn, tools)
-                        tools
-                    } else emptyList()
+                    val functionTools: List<ChatFunctionTool> = buildFunctionTools(
+                        chatId, generation, current, sentContent, allowCalculator, allowWebSearch, allowMcp,
+                        localSearchKey, webUrls, githubRepository, mcpConnectionsForTurn
+                    )
                     val configuredModelTools = provider.models.firstOrNull { it.id == requestModelId }?.builtInTools.orEmpty()
                     val hasUrlContext = allowWebSearch && provider.type == ProviderType.GEMINI && "url_context" in configuredModelTools && userProvidedUrls.isNotEmpty()
                     val nativeSearch = allowWebSearch && searchMode == SearchMode.MODEL && supportsNativeSearch(provider)
