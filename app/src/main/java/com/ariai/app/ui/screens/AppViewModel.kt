@@ -1455,7 +1455,6 @@ class AppViewModel(
                             tools.addAll(DefaultAgentTools.githubRepository(repo, githubRepositoryClient))
                         }
                         if (allowMcp) connectMcpToolsForTurn(chatId, generation, mcpServers.value, mcpConnectionsForTurn, tools)
-                        }
                         tools
                     } else emptyList()
                     val configuredModelTools = provider.models.firstOrNull { it.id == requestModelId }?.builtInTools.orEmpty()
