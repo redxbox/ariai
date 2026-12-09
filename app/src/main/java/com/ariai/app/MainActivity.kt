@@ -161,47 +161,15 @@ fun AppRoot(viewModel: AppViewModel) {
         }
     }
 
-    fun beginOAuth(ownerType: String, ownerId: String, resourceUri: String, config: OAuth2Config) {
-        val activity = context.findActivity()
-        if (activity == null) {
-            scope.launch { snackbarHostState.showSnackbar(tx("OAuth sign-in is unavailable here.")) }
-            return
-        }
-        val app = activity.application as AriAiApp
-        scope.launch {
-            try {
-                OAuthAuthorizationLauncher.begin(activity, app.preferencesManager, ownerType, ownerId, resourceUri, config)
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                snackbarHostState.showSnackbar(failure.message ?: tx("Could not open the OAuth sign-in page."))
-            }
-        }
-    }
+    fun beginOAuth(ownerType: String, ownerId: String, resourceUri: String, config: OAuth2Config) =
+        beginOAuthFlow(context, scope, snackbarHostState, ownerType, ownerId, resourceUri, config)
 
-    fun authorizeProvider(provider: Provider) {
-        val config = provider.oauthConfig
-        if (config == null) {
-            scope.launch { snackbarHostState.showSnackbar(tx("Enter valid OAuth settings and client ID.")) }
-            return
-        }
-        viewModel.persistProvider(provider) { saved ->
-            if (saved) beginOAuth("PROVIDER", provider.id, provider.baseUrl, config)
-            else scope.launch { snackbarHostState.showSnackbar(tx("Could not save provider. Please try again.")) }
-        }
-    }
+    fun authorizeProvider(provider: Provider) =
+        authorizeProviderOAuth(viewModel, context, scope, snackbarHostState, provider)
 
-    fun authorizeMcpServer(server: McpServerItem) {
-        val config = server.oauthConfig
-        if (config == null) {
-            scope.launch { snackbarHostState.showSnackbar(tx("Enter valid OAuth settings and client ID.")) }
-            return
-        }
-        viewModel.addMcpServer(server) { saved ->
-            if (saved) beginOAuth("MCP_SERVER", server.id, server.url, config)
-            else scope.launch { snackbarHostState.showSnackbar(tx("Could not save MCP server. Please try again.")) }
-        }
-    }
+    fun authorizeMcpServer(server: McpServerItem) =
+        authorizeMcpServerOAuth(viewModel, context, scope, snackbarHostState, server)
+
 
     val providers by viewModel.providers.collectAsStateWithLifecycle()
     val chats by viewModel.chats.collectAsStateWithLifecycle()
@@ -897,6 +865,68 @@ fun AppRoot(viewModel: AppViewModel) {
                 }
             }
         )
+    }
+}
+
+private fun beginOAuthFlow(
+    context: Context,
+    scope: kotlinx.coroutines.CoroutineScope,
+    snackbarHostState: SnackbarHostState,
+    ownerType: String,
+    ownerId: String,
+    resourceUri: String,
+    config: OAuth2Config
+) {
+    val activity = context.findActivity()
+    if (activity == null) {
+        scope.launch { snackbarHostState.showSnackbar(tx("OAuth sign-in is unavailable here.")) }
+        return
+    }
+    val app = activity.application as AriAiApp
+    scope.launch {
+        try {
+            OAuthAuthorizationLauncher.begin(activity, app.preferencesManager, ownerType, ownerId, resourceUri, config)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            snackbarHostState.showSnackbar(failure.message ?: tx("Could not open the OAuth sign-in page."))
+        }
+    }
+}
+
+private fun authorizeProviderOAuth(
+    viewModel: AppViewModel,
+    context: Context,
+    scope: kotlinx.coroutines.CoroutineScope,
+    snackbarHostState: SnackbarHostState,
+    provider: Provider
+) {
+    val config = provider.oauthConfig
+    if (config == null) {
+        scope.launch { snackbarHostState.showSnackbar(tx("Enter valid OAuth settings and client ID.")) }
+        return
+    }
+    viewModel.persistProvider(provider) { saved ->
+        if (saved) beginOAuthFlow(context, scope, snackbarHostState, "PROVIDER", provider.id, provider.baseUrl, config)
+        else scope.launch { snackbarHostState.showSnackbar(tx("Could not save provider. Please try again.")) }
+    }
+}
+
+private fun authorizeMcpServerOAuth(
+    viewModel: AppViewModel,
+    context: Context,
+    scope: kotlinx.coroutines.CoroutineScope,
+    snackbarHostState: SnackbarHostState,
+    server: McpServerItem
+) {
+    val config = server.oauthConfig
+    if (config == null) {
+        scope.launch { snackbarHostState.showSnackbar(tx("Enter valid OAuth settings and client ID.")) }
+        return
+    }
+    viewModel.addMcpServer(server) { saved ->
+        if (saved) beginOAuthFlow(context, scope, snackbarHostState, "MCP_SERVER", server.id, server.url, config)
+        else scope.launch { snackbarHostState.showSnackbar(tx("Could not save MCP server. Please try again.")) }
     }
 }
 
