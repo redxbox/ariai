@@ -624,6 +624,44 @@ class ChatRepository(
     }
 
     // Mappers with safety
+    /** OAuth2 settings when every required endpoint, client id and scope list is present and valid. */
+    private fun ProviderEntity.oauthConfigOrNull(): OAuth2Config? {
+        if (
+            oauthAuthorizationEndpoint.isNullOrBlank() || oauthTokenEndpoint.isNullOrBlank() ||
+            oauthClientId.isNullOrBlank() || oauthScopes == null
+        ) return null
+        return runCatching {
+            OAuth2Config(
+                authorizationEndpoint = oauthAuthorizationEndpoint.orEmpty(),
+                tokenEndpoint = oauthTokenEndpoint.orEmpty(),
+                clientId = oauthClientId.orEmpty(),
+                scopes = oauthScopes.orEmpty(),
+                redirectUri = oauthRedirectUri ?: OAuth2Config.DEFAULT_REDIRECT_URI
+            ).requireValid()
+        }.getOrNull()
+    }
+
+    /** Stored provider type, or the generic OpenAI-compatible type when the stored value is unknown. */
+    private fun ProviderEntity.providerTypeOrDefault(): ProviderType =
+        try {
+            ProviderType.valueOf(type)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            com.ariai.app.util.AppLog.warn(e, "provider type")
+            ProviderType.OPENAI_COMPATIBLE
+        }
+
+    private fun parseHeadersOrEmpty(decryptedHeaders: String?): Map<String, String> =
+        try {
+            Converters().toStringMap(decryptedHeaders.orEmpty())
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            com.ariai.app.util.AppLog.warn(e, "custom headers parse")
+            emptyMap()
+        }
+
     private fun ProviderEntity.toModel(): Provider {
         val keyVault = com.ariai.app.util.KeyVault
         val decryptedKey = keyVault.decryptOrNull(apiKey)
@@ -635,27 +673,13 @@ class ChatRepository(
         val decryptedOAuthState = oauthState?.let(keyVault::decryptOrNull)
         val oauthStateNeedsReentry = parsedAuthType == ProviderAuthType.OAUTH2 &&
             oauthState?.startsWith("enc1:") == true && decryptedOAuthState == null
-        val oauthConfig = if (
-            !oauthAuthorizationEndpoint.isNullOrBlank() && !oauthTokenEndpoint.isNullOrBlank() &&
-            !oauthClientId.isNullOrBlank() && oauthScopes != null
-        ) runCatching {
-            OAuth2Config(
-                authorizationEndpoint = oauthAuthorizationEndpoint.orEmpty(),
-                tokenEndpoint = oauthTokenEndpoint.orEmpty(),
-                clientId = oauthClientId.orEmpty(),
-                scopes = oauthScopes.orEmpty(),
-                redirectUri = oauthRedirectUri ?: OAuth2Config.DEFAULT_REDIRECT_URI
-            ).requireValid()
-        }.getOrNull() else null
+        val oauthConfig = oauthConfigOrNull()
         val apiKeyNeedsReentry = parsedAuthType == ProviderAuthType.API_KEY && apiKey.startsWith("enc1:") && decryptedKey == null
         val providerConfigNeedsReentry =
             (customHeaders.startsWith("enc1:") && decryptedHeaders == null) ||
                 (customBody?.startsWith("enc1:") == true && decryptedBody == null) ||
                 (modelsJson.startsWith("enc1:") && decryptedModels == null)
-        val providerType = try { ProviderType.valueOf(type) } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) {
-            com.ariai.app.util.AppLog.warn(e, "provider type")
-            ProviderType.OPENAI_COMPATIBLE
-        }
+        val providerType = providerTypeOrDefault()
         val safeModelsJson = decryptedModels ?: if (modelsJson.startsWith("enc1:")) "[]" else modelsJson
         return try {
             Provider(
@@ -665,10 +689,7 @@ class ChatRepository(
                 baseUrl = baseUrl,
                 apiKey = decryptedKey.orEmpty(),
                 enabled = enabled,
-                customHeaders = try { Converters().toStringMap(decryptedHeaders.orEmpty()) } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) {
-                com.ariai.app.util.AppLog.warn(e, "custom headers parse")
-                emptyMap()
-            },
+                customHeaders = parseHeadersOrEmpty(decryptedHeaders),
                 customBody = decryptedBody,
                 createdAt = createdAt,
                 apiKeyNeedsReentry = apiKeyNeedsReentry,
