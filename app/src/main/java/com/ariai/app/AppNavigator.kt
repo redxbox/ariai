@@ -110,11 +110,22 @@ class AppNavigator(
 
 
     fun activateNativeSearch(provider: Provider) {
-        if (provider.type != ProviderType.GEMINI && provider.type != ProviderType.ANTHROPIC) return
-        if (!provider.enabled || provider.apiKey.isBlank() || provider.apiKeyNeedsReentry || provider.providerConfigNeedsReentry) return
+        if (!canActivateNativeSearch(provider)) return
         val textModel = provider.models.firstOrNull { it.outputsText && it.id.isNotBlank() } ?: return
-        currentChatId?.let { viewModel.updateChatProvider(it, provider.id, textModel.id) }
-            ?: viewModel.setDefaultSelection(provider.id, textModel.id)
+        val chatId = currentChatId
+        if (chatId != null) {
+            viewModel.updateChatProvider(chatId, provider.id, textModel.id)
+        } else {
+            viewModel.setDefaultSelection(provider.id, textModel.id)
+        }
         viewModel.setSearchMode(SearchMode.MODEL)
+    }
+
+    /** Native search is only offered by Gemini and Anthropic providers that are enabled and have a usable key. */
+    private fun canActivateNativeSearch(provider: Provider): Boolean {
+        val supportedType = provider.type == ProviderType.GEMINI || provider.type == ProviderType.ANTHROPIC
+        val usable = provider.enabled && provider.apiKey.isNotBlank() &&
+            !provider.apiKeyNeedsReentry && !provider.providerConfigNeedsReentry
+        return supportedType && usable
     }
 }
