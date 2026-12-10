@@ -278,92 +278,18 @@ fun AppRoot(viewModel: AppViewModel) {
         provider.id == defaultProviderId && provider.enabled && provider.models.any { it.id == defaultModelId }
     }
 
-    fun startMediaChat(image: Boolean) {
-        scope.launch { drawerState.close() }
-        val available = providers.any { p ->
-            p.enabled && p.models.any { if (image) it.supportsImageGen else it.supportsVideoGen }
-        }
-        if (!available) {
-            scope.launch {
-                snackbarHostState.showSnackbar(
-                    tx(if (image) "No image model found. Add an image model, or fetch the models in provider settings." else "No video model. Fetch models in provider settings.")
-                )
-            }
-            return
-        }
-        val id = viewModel.createNewChat()
-        viewModel.setChatMode(id, if (image) com.ariai.app.ui.screens.ChatMode.IMAGE else com.ariai.app.ui.screens.ChatMode.VIDEO)
-        navController.navigate("chat/$id") { launchSingleTop = true }
+    val appNavigator = remember(
+        viewModel, navController, scope, drawerState, snackbarHostState, providers, currentChatId
+    ) {
+        AppNavigator(viewModel, navController, scope, drawerState, snackbarHostState, providers, currentChatId)
     }
-
-    fun go(route: String) {
-        // Drawer shortcuts that start a new chat in a media mode.
-        if (route == "new_image" || route == "new_video") {
-            startMediaChat(image = route == "new_image")
-            return
-        }
-        scope.launch { drawerState.close() }
-        navController.navigate(route) {
-            // Keep the back stack shallow when switching drawer destinations:
-            // collapse any previous destination above the graph start and
-            // restore the target's saved state instead of stacking screens.
-            popUpTo(navController.graph.startDestinationId) { saveState = true }
-            launchSingleTop = true
-            restoreState = true
-        }
-    }
-
-    fun openChat(chatId: String) {
-        if (chatId.isBlank()) {
-            com.ariai.app.util.AppLog.warn(
-                IllegalArgumentException("Refusing to navigate to a chat with a blank ID"),
-                "open chat"
-            )
-            scope.launch {
-                drawerState.close()
-                snackbarHostState.showSnackbar(tx("This saved chat cannot be opened because its ID is missing."))
-            }
-            return
-        }
-        scope.launch { drawerState.close() }
-        viewModel.loadChat(chatId)
-        navController.navigate("chat/$chatId") { launchSingleTop = true }
-    }
-
-    fun newChat() {
-        scope.launch { drawerState.close() }
-        val id = viewModel.createNewChat()
-        navController.navigate("chat/$id") { launchSingleTop = true }
-    }
-
-    fun deleteChatFromUi(chatId: String) {
-        val deletingActiveChat = currentChatId == chatId
-        viewModel.deleteChat(chatId)
-        if (deletingActiveChat) {
-            scope.launch { drawerState.close() }
-            navController.navigate("chats") {
-                popUpTo(navController.graph.startDestinationId) { inclusive = true }
-                launchSingleTop = true
-            }
-        }
-    }
-
-    fun newImageChat() {
-        scope.launch { drawerState.close() }
-        val (providerId, modelId) = viewModel.firstImageModel() ?: (null to null)
-        val id = viewModel.createNewChat(providerId, modelId)
-        viewModel.setChatMode(id, ChatMode.IMAGE)
-        navController.navigate("chat/$id") { launchSingleTop = true }
-    }
-
-    fun activateNativeSearch(provider: Provider) {
-        if (provider.type != ProviderType.GEMINI && provider.type != ProviderType.ANTHROPIC) return
-        if (!provider.enabled || provider.apiKey.isBlank() || provider.apiKeyNeedsReentry || provider.providerConfigNeedsReentry) return
-        val textModel = provider.models.firstOrNull { it.outputsText && it.id.isNotBlank() } ?: return
-        currentChatId?.let { viewModel.updateChatProvider(it, provider.id, textModel.id) }
-            ?: viewModel.setDefaultSelection(provider.id, textModel.id)
-        viewModel.setSearchMode(SearchMode.MODEL)
-    }
+    fun startMediaChat(image: Boolean) = appNavigator.startMediaChat(image)
+    fun go(route: String) = appNavigator.go(route)
+    fun openChat(chatId: String) = appNavigator.openChat(chatId)
+    fun newChat() = appNavigator.newChat()
+    fun deleteChatFromUi(chatId: String) = appNavigator.deleteChatFromUi(chatId)
+    fun newImageChat() = appNavigator.newImageChat()
+    fun activateNativeSearch(provider: Provider) = appNavigator.activateNativeSearch(provider)
 
     ModalNavigationDrawer(
         drawerState = drawerState,
