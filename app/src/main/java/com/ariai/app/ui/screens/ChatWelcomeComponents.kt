@@ -145,19 +145,7 @@ internal fun EmptyChatWelcome(
                     if (!compactWelcome && providers.isNotEmpty() &&
                         (currentProvider == null || currentProvider.models.isEmpty())
                     ) {
-                        Button(
-                            onClick = onManageProviders,
-                            shape = RoundedCornerShape(20.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = AriAccentSoft,
-                                contentColor = AriAccent
-                            ),
-                            elevation = ButtonDefaults.buttonElevation(defaultElevation = 1.dp, pressedElevation = 0.dp)
-                        ) {
-                            Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(7.dp))
-                            Text(tx("Manage providers"), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                        }
+                        ManageProvidersButton(onClick = onManageProviders)
                     }
                 } else if (!compactWelcome) {
                     Text(
@@ -193,27 +181,17 @@ internal fun EmptyChatWelcome(
                             }
                         } else {
                             item(key = "suggestion:brainstorm") {
-                                AssistChip(
-                                    onClick = { onInputTextChange(tx("Help me brainstorm a few ideas.")) },
-                                    label = { Text(tx("Brainstorm")) },
-                                    leadingIcon = { Icon(Icons.Default.Lightbulb, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                    colors = AssistChipDefaults.assistChipColors(
-                                        containerColor = AriCard,
-                                        labelColor = Ink,
-                                        leadingIconContentColor = AriAccent
-                                    )
+                                WelcomeSuggestionChip(
+                                    label = tx("Brainstorm"),
+                                    icon = Icons.Default.Lightbulb,
+                                    onClick = { onInputTextChange(tx("Help me brainstorm a few ideas.")) }
                                 )
                             }
                             item(key = "suggestion:summarize") {
-                                AssistChip(
-                                    onClick = { onInputTextChange(tx("Summarize this for me.")) },
-                                    label = { Text(tx("Summarize")) },
-                                    leadingIcon = { Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                    colors = AssistChipDefaults.assistChipColors(
-                                        containerColor = AriCard,
-                                        labelColor = Ink,
-                                        leadingIconContentColor = AriAccent
-                                    )
+                                WelcomeSuggestionChip(
+                                    label = tx("Summarize"),
+                                    icon = Icons.Default.Description,
+                                    onClick = { onInputTextChange(tx("Summarize this for me.")) }
                                 )
                             }
                         }
@@ -221,6 +199,39 @@ internal fun EmptyChatWelcome(
                 }
             }
         }
+    }
+}
+
+/** Shared style for the starter chips on the empty chat screen. */
+@Composable
+private fun WelcomeSuggestionChip(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+    AssistChip(
+        onClick = onClick,
+        label = { Text(label) },
+        leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
+        colors = AssistChipDefaults.assistChipColors(
+            containerColor = AriCard,
+            labelColor = Ink,
+            leadingIconContentColor = AriAccent
+        )
+    )
+}
+
+/** Opens provider settings when no usable model is selected. */
+@Composable
+private fun ManageProvidersButton(onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = AriAccentSoft,
+            contentColor = AriAccent
+        ),
+        elevation = ButtonDefaults.buttonElevation(defaultElevation = 1.dp, pressedElevation = 0.dp)
+    ) {
+        Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(17.dp))
+        Spacer(Modifier.width(7.dp))
+        Text(tx("Manage providers"), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
     }
 }
 
