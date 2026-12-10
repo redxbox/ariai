@@ -8,6 +8,7 @@ import com.ariai.app.data.models.ProviderType
 import com.ariai.app.data.models.SearchMode
 import com.ariai.app.ui.screens.AppViewModel
 import com.ariai.app.ui.screens.ChatMode
+import com.ariai.app.util.tx
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
