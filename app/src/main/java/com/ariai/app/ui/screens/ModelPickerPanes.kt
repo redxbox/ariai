@@ -417,7 +417,8 @@ private fun LazyListScope.favoritesSection(
 }
 
 private fun LazyListScope.recentSection(args: PickerListArgs, entries: List<PickerModelEntry>) {
-    if (!args.isAllModels || args.query.isNotBlank() || entries.isEmpty()) return
+    val showRecent = args.isAllModels && args.query.isBlank()
+    if (!showRecent || entries.isEmpty()) return
     item(key = "group:recent") {
         PickerGroupHeader(
             title = tx("Recently used"),
@@ -432,60 +433,68 @@ private fun LazyListScope.recentSection(args: PickerListArgs, entries: List<Pick
 
 /** Model group cards: a two-column grid in compact mode, a full-width list otherwise. */
 private fun LazyListScope.modelGroupItems(args: PickerListArgs, groups: List<PickerModelGroup>, compact: Boolean) {
-    val searchActive = args.query.isNotBlank()
-    if (compact && !searchActive) {
-        groups.chunked(2).forEachIndexed { rowIndex, rowGroups ->
-            item(key = "group-grid-row:$rowIndex") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    rowGroups.forEach { group ->
-                        PickerModelGroupCard(
-                            modifier = Modifier.weight(1f),
-                            group = group,
-                            provider = args.provider,
-                            isAllModels = args.isAllModels,
-                            isSearching = false,
-                            favorites = args.favorites,
-                            selectedProviderId = args.selectedProviderId,
-                            selectedModelId = args.selectedModelId,
-                            openGroupPopupKey = args.openGroupPopupKey,
-                            expandedGroups = args.expandedGroups,
-                            onOpenGroupPopupChange = args.onOpenGroupPopupChange,
-                            onExpandedGroupsChange = args.onExpandedGroupsChange,
-                            onToggleFavorite = args.onToggleFavorite,
-                            onSelectModel = args.onSelectModel
-                        )
-                    }
-                    if (rowGroups.size == 1) Spacer(Modifier.weight(1f))
+    if (compact && args.query.isBlank()) {
+        compactGroupRows(args, groups)
+    } else {
+        groupCardItems(args, groups)
+    }
+}
+
+private fun LazyListScope.compactGroupRows(args: PickerListArgs, groups: List<PickerModelGroup>) {
+    groups.chunked(2).forEachIndexed { rowIndex, rowGroups ->
+        item(key = "group-grid-row:$rowIndex") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                rowGroups.forEach { group ->
+                    PickerModelGroupCard(
+                        modifier = Modifier.weight(1f),
+                        group = group,
+                        provider = args.provider,
+                        isAllModels = args.isAllModels,
+                        isSearching = false,
+                        favorites = args.favorites,
+                        selectedProviderId = args.selectedProviderId,
+                        selectedModelId = args.selectedModelId,
+                        openGroupPopupKey = args.openGroupPopupKey,
+                        expandedGroups = args.expandedGroups,
+                        onOpenGroupPopupChange = args.onOpenGroupPopupChange,
+                        onExpandedGroupsChange = args.onExpandedGroupsChange,
+                        onToggleFavorite = args.onToggleFavorite,
+                        onSelectModel = args.onSelectModel
+                    )
                 }
+                if (rowGroups.size == 1) Spacer(Modifier.weight(1f))
             }
         }
-    } else {
-        groups.forEach { group ->
-            item(key = "group:${group.key}") {
-                PickerModelGroupCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    group = group,
-                    provider = args.provider,
-                    isAllModels = args.isAllModels,
-                    isSearching = searchActive,
-                    favorites = args.favorites,
-                    selectedProviderId = args.selectedProviderId,
-                    selectedModelId = args.selectedModelId,
-                    openGroupPopupKey = args.openGroupPopupKey,
-                    expandedGroups = args.expandedGroups,
-                    onOpenGroupPopupChange = args.onOpenGroupPopupChange,
-                    onExpandedGroupsChange = args.onExpandedGroupsChange,
-                    onToggleFavorite = args.onToggleFavorite,
-                    onSelectModel = args.onSelectModel
-                )
-            }
-            if (searchActive) {
-                pickerEntryItems("model:", group.entries, args) { args.isFavorite(it) }
-            }
+    }
+}
+
+private fun LazyListScope.groupCardItems(args: PickerListArgs, groups: List<PickerModelGroup>) {
+    val searchActive = args.query.isNotBlank()
+    groups.forEach { group ->
+        item(key = "group:${group.key}") {
+            PickerModelGroupCard(
+                modifier = Modifier.fillMaxWidth(),
+                group = group,
+                provider = args.provider,
+                isAllModels = args.isAllModels,
+                isSearching = searchActive,
+                favorites = args.favorites,
+                selectedProviderId = args.selectedProviderId,
+                selectedModelId = args.selectedModelId,
+                openGroupPopupKey = args.openGroupPopupKey,
+                expandedGroups = args.expandedGroups,
+                onOpenGroupPopupChange = args.onOpenGroupPopupChange,
+                onExpandedGroupsChange = args.onExpandedGroupsChange,
+                onToggleFavorite = args.onToggleFavorite,
+                onSelectModel = args.onSelectModel
+            )
+        }
+        if (searchActive) {
+            pickerEntryItems("model:", group.entries, args) { args.isFavorite(it) }
         }
     }
 }
