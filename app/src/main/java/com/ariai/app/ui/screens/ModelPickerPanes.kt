@@ -1,4 +1,5 @@
 package com.ariai.app.ui.screens
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.filled.History
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -311,140 +312,183 @@ internal fun ModelDetailsPane(
 
             val modelListScrollState = rememberLazyListState()
             ClearFocusOnScroll(modelListScrollState)
+            val listArgs = PickerListArgs(
+                query = query,
+                isAllModels = isAllModels,
+                provider = provider,
+                favorites = favorites,
+                selectedProviderId = selectedProviderId,
+                selectedModelId = selectedModelId,
+                openGroupPopupKey = openGroupPopupKey,
+                expandedGroups = expandedGroups,
+                onOpenGroupPopupChange = onOpenGroupPopupChange,
+                onExpandedGroupsChange = onExpandedGroupsChange,
+                onSelectModel = onSelectModel,
+                onToggleFavorite = onToggleFavorite
+            )
             LazyColumn(
                 state = modelListScrollState,
                 modifier = Modifier.weight(1f).fillMaxWidth().testTag("model-picker-model-list"),
                 contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                if (isAllModels && favoriteEntries.isNotEmpty()) {
-                    item(key = "group:favorites") {
-                        PickerGroupHeader(
-                            title = tx("Favorites"),
-                            count = favoriteEntries.size,
-                            mark = PickerGroupMark.FAVORITES,
-                            expanded = true,
-                            onClick = {}
-                        )
-                    }
-                    val visibleFavorites = if (favoritesExpanded || query.isNotBlank()) favoriteEntries else favoriteEntries.take(3)
-                    items(visibleFavorites, key = { "favorite:${it.provider.id}:${it.model.id}" }) { entry ->
-                        PickerModelRow(
-                            entry = entry,
-                            selected = isSelectedModel(entry.provider.id, entry.model.id, selectedProviderId, selectedModelId),
-                            favorite = true,
-                            onSelect = { onSelectModel(entry.provider.id, entry.model.id) },
-                            onToggleFavorite = { onToggleFavorite(entry.provider.id, entry.model.id) }
-                        )
-                    }
-                    if (query.isBlank() && favoriteEntries.size > 3) {
-                        item(key = "expand:favorites") {
-                            ExpandPickerModelsButton(
-                                expanded = favoritesExpanded,
-                                count = favoriteEntries.size,
-                                tag = "model-picker-expand-favorites",
-                                onClick = { onFavoritesExpandedChange(!favoritesExpanded) }
-                            )
-                        }
-                    }
-                }
-
-                if (isAllModels && query.isBlank() && recentEntries.isNotEmpty()) {
-                    item(key = "group:recent") {
-                        PickerGroupHeader(
-                            title = tx("Recently used"),
-                            count = recentEntries.size,
-                            mark = PickerGroupMark.RECENT,
-                            expanded = true,
-                            onClick = {}
-                        )
-                    }
-                    items(recentEntries, key = { "recent:${it.provider.id}:${it.model.id}" }) { entry ->
-                        PickerModelRow(
-                            entry = entry,
-                            selected = isSelectedModel(entry.provider.id, entry.model.id, selectedProviderId, selectedModelId),
-                            favorite = favorites.contains(favoriteKey(entry.provider.id, entry.model.id)),
-                            onSelect = { onSelectModel(entry.provider.id, entry.model.id) },
-                            onToggleFavorite = { onToggleFavorite(entry.provider.id, entry.model.id) }
-                        )
-                    }
-                }
-
+                favoritesSection(listArgs, favoriteEntries, favoritesExpanded, onFavoritesExpandedChange)
+                recentSection(listArgs, recentEntries)
                 if (groups.isEmpty()) {
                     item(key = "empty-model-list") {
                         EmptyModelResults(query = query, hasProviders = totalModelCount > 0)
                     }
                 }
-
-                val searchActive = query.isNotBlank()
-                if (compact && !searchActive) {
-                    groups.chunked(2).forEachIndexed { rowIndex, rowGroups ->
-                        item(key = "group-grid-row:$rowIndex") {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                rowGroups.forEach { group ->
-                                    PickerModelGroupCard(
-                                        modifier = Modifier.weight(1f),
-                                        group = group,
-                                        provider = provider,
-                                        isAllModels = isAllModels,
-                                        isSearching = false,
-                                        favorites = favorites,
-                                        selectedProviderId = selectedProviderId,
-                                        selectedModelId = selectedModelId,
-                                        openGroupPopupKey = openGroupPopupKey,
-                                        expandedGroups = expandedGroups,
-                                        onOpenGroupPopupChange = onOpenGroupPopupChange,
-                                        onExpandedGroupsChange = onExpandedGroupsChange,
-                                        onToggleFavorite = onToggleFavorite,
-                                        onSelectModel = onSelectModel
-                                    )
-                                }
-                                if (rowGroups.size == 1) Spacer(Modifier.weight(1f))
-                            }
-                        }
-                    }
-                } else {
-                    groups.forEach { group ->
-                        item(key = "group:${group.key}") {
-                            PickerModelGroupCard(
-                                modifier = Modifier.fillMaxWidth(),
-                                group = group,
-                                provider = provider,
-                                isAllModels = isAllModels,
-                                isSearching = searchActive,
-                                favorites = favorites,
-                                selectedProviderId = selectedProviderId,
-                                selectedModelId = selectedModelId,
-                                openGroupPopupKey = openGroupPopupKey,
-                                expandedGroups = expandedGroups,
-                                onOpenGroupPopupChange = onOpenGroupPopupChange,
-                                onExpandedGroupsChange = onExpandedGroupsChange,
-                                onToggleFavorite = onToggleFavorite,
-                                onSelectModel = onSelectModel
-                            )
-                        }
-                        if (searchActive) {
-                            items(group.entries, key = { "model:${it.provider.id}:${it.model.id}" }) { entry ->
-                                PickerModelRow(
-                                    entry = entry,
-                                    selected = isSelectedModel(entry.provider.id, entry.model.id, selectedProviderId, selectedModelId),
-                                    favorite = favorites.contains(favoriteKey(entry.provider.id, entry.model.id)),
-                                    onSelect = { onSelectModel(entry.provider.id, entry.model.id) },
-                                    onToggleFavorite = { onToggleFavorite(entry.provider.id, entry.model.id) }
-                                )
-                            }
-                        }
-                    }
-                }
+                modelGroupItems(listArgs, groups, compact)
             }
         }
     }
 }
 
+
+/** Everything the scrolling model list needs, bundled so the section helpers take few arguments. */
+private class PickerListArgs(
+    val query: String,
+    val isAllModels: Boolean,
+    val provider: Provider?,
+    val favorites: Set<String>,
+    val selectedProviderId: String?,
+    val selectedModelId: String?,
+    val openGroupPopupKey: String?,
+    val expandedGroups: Set<String>,
+    val onOpenGroupPopupChange: (String?) -> Unit,
+    val onExpandedGroupsChange: (Set<String>) -> Unit,
+    val onSelectModel: (providerId: String, modelId: String) -> Unit,
+    val onToggleFavorite: (providerId: String, modelId: String) -> Unit
+) {
+    fun isSelected(entry: PickerModelEntry): Boolean =
+        isSelectedModel(entry.provider.id, entry.model.id, selectedProviderId, selectedModelId)
+
+    fun isFavorite(entry: PickerModelEntry): Boolean =
+        favorites.contains(favoriteKey(entry.provider.id, entry.model.id))
+}
+
+/** One row per model; [favoriteOf] decides the star so the favorites section can always show it filled. */
+private fun LazyListScope.pickerEntryItems(
+    keyPrefix: String,
+    entries: List<PickerModelEntry>,
+    args: PickerListArgs,
+    favoriteOf: (PickerModelEntry) -> Boolean
+) {
+    items(entries, key = { "$keyPrefix${it.provider.id}:${it.model.id}" }) { entry ->
+        PickerModelRow(
+            entry = entry,
+            selected = args.isSelected(entry),
+            favorite = favoriteOf(entry),
+            onSelect = { args.onSelectModel(entry.provider.id, entry.model.id) },
+            onToggleFavorite = { args.onToggleFavorite(entry.provider.id, entry.model.id) }
+        )
+    }
+}
+
+private fun LazyListScope.favoritesSection(
+    args: PickerListArgs,
+    entries: List<PickerModelEntry>,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit
+) {
+    if (!args.isAllModels || entries.isEmpty()) return
+    item(key = "group:favorites") {
+        PickerGroupHeader(
+            title = tx("Favorites"),
+            count = entries.size,
+            mark = PickerGroupMark.FAVORITES,
+            expanded = true,
+            onClick = {}
+        )
+    }
+    val visible = if (expanded || args.query.isNotBlank()) entries else entries.take(3)
+    pickerEntryItems("favorite:", visible, args) { true }
+    if (args.query.isBlank() && entries.size > 3) {
+        item(key = "expand:favorites") {
+            ExpandPickerModelsButton(
+                expanded = expanded,
+                count = entries.size,
+                tag = "model-picker-expand-favorites",
+                onClick = { onExpandedChange(!expanded) }
+            )
+        }
+    }
+}
+
+private fun LazyListScope.recentSection(args: PickerListArgs, entries: List<PickerModelEntry>) {
+    if (!args.isAllModels || args.query.isNotBlank() || entries.isEmpty()) return
+    item(key = "group:recent") {
+        PickerGroupHeader(
+            title = tx("Recently used"),
+            count = entries.size,
+            mark = PickerGroupMark.RECENT,
+            expanded = true,
+            onClick = {}
+        )
+    }
+    pickerEntryItems("recent:", entries, args) { args.isFavorite(it) }
+}
+
+/** Model group cards: a two-column grid in compact mode, a full-width list otherwise. */
+private fun LazyListScope.modelGroupItems(args: PickerListArgs, groups: List<PickerModelGroup>, compact: Boolean) {
+    val searchActive = args.query.isNotBlank()
+    if (compact && !searchActive) {
+        groups.chunked(2).forEachIndexed { rowIndex, rowGroups ->
+            item(key = "group-grid-row:$rowIndex") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    rowGroups.forEach { group ->
+                        PickerModelGroupCard(
+                            modifier = Modifier.weight(1f),
+                            group = group,
+                            provider = args.provider,
+                            isAllModels = args.isAllModels,
+                            isSearching = false,
+                            favorites = args.favorites,
+                            selectedProviderId = args.selectedProviderId,
+                            selectedModelId = args.selectedModelId,
+                            openGroupPopupKey = args.openGroupPopupKey,
+                            expandedGroups = args.expandedGroups,
+                            onOpenGroupPopupChange = args.onOpenGroupPopupChange,
+                            onExpandedGroupsChange = args.onExpandedGroupsChange,
+                            onToggleFavorite = args.onToggleFavorite,
+                            onSelectModel = args.onSelectModel
+                        )
+                    }
+                    if (rowGroups.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    } else {
+        groups.forEach { group ->
+            item(key = "group:${group.key}") {
+                PickerModelGroupCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    group = group,
+                    provider = args.provider,
+                    isAllModels = args.isAllModels,
+                    isSearching = searchActive,
+                    favorites = args.favorites,
+                    selectedProviderId = args.selectedProviderId,
+                    selectedModelId = args.selectedModelId,
+                    openGroupPopupKey = args.openGroupPopupKey,
+                    expandedGroups = args.expandedGroups,
+                    onOpenGroupPopupChange = args.onOpenGroupPopupChange,
+                    onExpandedGroupsChange = args.onExpandedGroupsChange,
+                    onToggleFavorite = args.onToggleFavorite,
+                    onSelectModel = args.onSelectModel
+                )
+            }
+            if (searchActive) {
+                pickerEntryItems("model:", group.entries, args) { args.isFavorite(it) }
+            }
+        }
+    }
+}
 
 @Composable
 internal fun PickerModelGroupCard(
