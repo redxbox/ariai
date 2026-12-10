@@ -838,10 +838,10 @@ class ChatRepository(
         ChatMessage(
             id = id,
             chatId = chatId,
-            role = try { MessageRole.valueOf(role) } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) { MessageRole.USER },
+            role = role.toEnumOr(MessageRole.USER),
             content = content,
             timestamp = timestamp,
-            status = try { MessageStatus.valueOf(status) } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) { MessageStatus.SENT },
+            status = status.toEnumOr(MessageStatus.SENT),
             modelId = modelId,
             providerId = providerId,
             parentId = parentId,
@@ -849,13 +849,17 @@ class ChatRepository(
             reasoning = reasoning,
             imagePath = imagePath,
             attachments = parseAttachments(attachmentsJson),
-            usage = TokenUsage(promptTokens, completionTokens, totalTokens)
-                .takeIf { it.promptTokens > 0 || it.completionTokens > 0 || it.totalTokens > 0 }
+            usage = usageOrNull()
         )
     } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) {
         com.ariai.app.util.AppLog.warn(e, "message toModel")
         ChatMessage(id = id, chatId = chatId, role = MessageRole.USER, content = content, timestamp = timestamp)
     }
+
+    /** Token usage is stored as three columns; a row with all zeros has no usage to show. */
+    private fun MessageEntity.usageOrNull(): TokenUsage? =
+        TokenUsage(promptTokens, completionTokens, totalTokens)
+            .takeIf { it.promptTokens > 0 || it.completionTokens > 0 || it.totalTokens > 0 }
 
     private fun ChatMessage.toEntity() = MessageEntity(
         id = id,
@@ -940,3 +944,7 @@ data class GeneratedMediaItem(
     val bytes: Long,
     val chatIds: Set<String>
 )
+
+/** Parses a stored enum name, falling back when the name is unknown (e.g. written by a newer app version). */
+private inline fun <reified T : Enum<T>> String.toEnumOr(default: T): T =
+    runCatching { enumValueOf<T>(this) }.getOrDefault(default)
