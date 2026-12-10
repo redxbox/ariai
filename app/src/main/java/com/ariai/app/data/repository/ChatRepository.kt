@@ -675,10 +675,7 @@ class ChatRepository(
             oauthState?.startsWith("enc1:") == true && decryptedOAuthState == null
         val oauthConfig = oauthConfigOrNull()
         val apiKeyNeedsReentry = parsedAuthType == ProviderAuthType.API_KEY && apiKey.startsWith("enc1:") && decryptedKey == null
-        val providerConfigNeedsReentry =
-            (customHeaders.startsWith("enc1:") && decryptedHeaders == null) ||
-                (customBody?.startsWith("enc1:") == true && decryptedBody == null) ||
-                (modelsJson.startsWith("enc1:") && decryptedModels == null)
+        val providerConfigNeedsReentry = providerConfigNeedsReentry(decryptedHeaders, decryptedBody, decryptedModels)
         val providerType = providerTypeOrDefault()
         val safeModelsJson = decryptedModels ?: if (modelsJson.startsWith("enc1:")) "[]" else modelsJson
         return try {
@@ -715,6 +712,18 @@ class ChatRepository(
                 providerConfigNeedsReentry = providerConfigNeedsReentry
             )
         }
+    }
+
+    /** True when an encrypted headers, body or model field could not be decrypted with the current key. */
+    private fun ProviderEntity.providerConfigNeedsReentry(
+        decryptedHeaders: String?,
+        decryptedBody: String?,
+        decryptedModels: String?
+    ): Boolean {
+        val headersLocked = customHeaders.startsWith("enc1:") && decryptedHeaders == null
+        val bodyLocked = customBody?.startsWith("enc1:") == true && decryptedBody == null
+        val modelsLocked = modelsJson.startsWith("enc1:") && decryptedModels == null
+        return headersLocked || bodyLocked || modelsLocked
     }
 
     private fun Provider.toEntity() = ProviderEntity(
