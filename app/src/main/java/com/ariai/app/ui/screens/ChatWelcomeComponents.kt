@@ -36,7 +36,6 @@ import com.ariai.app.util.tx
 private val Ink: Color @Composable @ReadOnlyComposable get() = AriInk
 private val Muted: Color @Composable @ReadOnlyComposable get() = AriMuted
 
-@Composable
 /** What the empty chat screen shows about the active agent and the selected model. */
 internal class WelcomeContent(
     val activeAgent: Agent?,
@@ -49,6 +48,7 @@ internal class WelcomeContent(
     val agentExamples: List<String>
 )
 
+@Composable
 internal fun EmptyChatWelcome(
     modifier: Modifier,
     content: WelcomeContent,
