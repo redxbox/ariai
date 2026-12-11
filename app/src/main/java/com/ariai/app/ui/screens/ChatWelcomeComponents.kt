@@ -37,19 +37,32 @@ private val Ink: Color @Composable @ReadOnlyComposable get() = AriInk
 private val Muted: Color @Composable @ReadOnlyComposable get() = AriMuted
 
 @Composable
+/** What the empty chat screen shows about the active agent and the selected model. */
+internal class WelcomeContent(
+    val activeAgent: Agent?,
+    val compactWelcome: Boolean,
+    val selectedModelReady: Boolean,
+    val modelSetupMessage: String,
+    val providers: List<Provider>,
+    val currentProvider: Provider?,
+    val agentToolsSummary: List<String>,
+    val agentExamples: List<String>
+)
+
 internal fun EmptyChatWelcome(
     modifier: Modifier,
-    activeAgent: Agent?,
-    compactWelcome: Boolean,
-    selectedModelReady: Boolean,
-    modelSetupMessage: String,
-    providers: List<Provider>,
-    currentProvider: Provider?,
-    agentToolsSummary: List<String>,
-    agentExamples: List<String>,
+    content: WelcomeContent,
     onManageProviders: () -> Unit,
     onInputTextChange: (String) -> Unit
 ) {
+    val activeAgent = content.activeAgent
+    val compactWelcome = content.compactWelcome
+    val selectedModelReady = content.selectedModelReady
+    val modelSetupMessage = content.modelSetupMessage
+    val providers = content.providers
+    val currentProvider = content.currentProvider
+    val agentToolsSummary = content.agentToolsSummary
+    val agentExamples = content.agentExamples
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center

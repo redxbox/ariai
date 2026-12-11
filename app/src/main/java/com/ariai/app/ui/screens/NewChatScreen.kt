@@ -1050,14 +1050,16 @@ fun NewChatScreen(
         if (messages.isEmpty() && !hasStreamingText && !isSending) {
             EmptyChatWelcome(
                 modifier = Modifier.fillMaxSize().padding(padding).clipToBounds(),
-                activeAgent = activeAgent,
-                compactWelcome = imeBottom > 0,
-                selectedModelReady = selectedModelReady,
-                modelSetupMessage = modelSetupMessage,
-                providers = providers,
-                currentProvider = currentProvider,
-                agentToolsSummary = agentToolsSummary,
-                agentExamples = agentExamples,
+                content = WelcomeContent(
+                    activeAgent = activeAgent,
+                    compactWelcome = imeBottom > 0,
+                    selectedModelReady = selectedModelReady,
+                    modelSetupMessage = modelSetupMessage,
+                    providers = providers,
+                    currentProvider = currentProvider,
+                    agentToolsSummary = agentToolsSummary,
+                    agentExamples = agentExamples
+                ),
                 onManageProviders = onManageProviders,
                 onInputTextChange = { inputText = it }
             )
