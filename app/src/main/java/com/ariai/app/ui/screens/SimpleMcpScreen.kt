@@ -351,17 +351,27 @@ private fun mcpAuthIsValid(
     authSecret: String,
     canKeepSavedCredential: Boolean,
     authHeaderName: String
-): Boolean {
-    val suppliedCredentialIsValid = authSecret.isNotBlank() && authSecret.length <= 4_096 &&
-        authSecret.none { it == '\r' || it == '\n' }
-    return when (authType) {
-        McpAuthType.NONE -> true
-        McpAuthType.OAUTH2 -> oauthConfig.validationError() == null
-        McpAuthType.BEARER, McpAuthType.CUSTOM_HEADER ->
-            (suppliedCredentialIsValid || (authSecret.isBlank() && canKeepSavedCredential)) &&
-                (authType != McpAuthType.CUSTOM_HEADER || isValidMcpHeaderName(authHeaderName))
-    }
+): Boolean = when (authType) {
+    McpAuthType.NONE -> true
+    McpAuthType.OAUTH2 -> oauthConfig.validationError() == null
+    McpAuthType.BEARER, McpAuthType.CUSTOM_HEADER ->
+        mcpCredentialIsValid(authType, authSecret, canKeepSavedCredential, authHeaderName)
 }
+
+private fun mcpCredentialIsValid(
+    authType: McpAuthType,
+    authSecret: String,
+    canKeepSavedCredential: Boolean,
+    authHeaderName: String
+): Boolean {
+    val credentialOk = isUsableSecret(authSecret) || (authSecret.isBlank() && canKeepSavedCredential)
+    val headerOk = authType != McpAuthType.CUSTOM_HEADER || isValidMcpHeaderName(authHeaderName)
+    return credentialOk && headerOk
+}
+
+/** A typed secret must be non-empty, at most 4096 characters, and contain no line breaks. */
+private fun isUsableSecret(secret: String): Boolean =
+    secret.isNotBlank() && secret.length <= 4_096 && secret.none { it == '\r' || it == '\n' }
 
 /** A saved credential is cleared only when the user switched auth type or changed OAuth/URL settings and left the secret blank. */
 private fun mcpShouldClearSecret(
@@ -373,9 +383,11 @@ private fun mcpShouldClearSecret(
 ): Boolean {
     if (initial == null || authType == McpAuthType.NONE || authSecret.isNotBlank()) return false
     if (authType != initial.authType) return true
-    return authType == McpAuthType.OAUTH2 &&
-        (!initial.oauthConfig.sameSettingsAs(oauthConfig) || initial.url.trim() != url.trim())
+    return authType == McpAuthType.OAUTH2 && mcpOAuthChanged(initial, oauthConfig, url)
 }
+
+private fun mcpOAuthChanged(initial: McpServerItem, oauthConfig: OAuth2Config, url: String): Boolean =
+    !initial.oauthConfig.sameSettingsAs(oauthConfig) || initial.url.trim() != url.trim()
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
