@@ -381,13 +381,79 @@ private fun mcpShouldClearSecret(
     url: String,
     oauthConfig: OAuth2Config
 ): Boolean {
-    if (initial == null || authType == McpAuthType.NONE || authSecret.isNotBlank()) return false
-    if (authType != initial.authType) return true
-    return authType == McpAuthType.OAUTH2 && mcpOAuthChanged(initial, oauthConfig, url)
+    if (initial == null) return false
+    val needsNoSecret = authType == McpAuthType.NONE || authSecret.isNotBlank()
+    return !needsNoSecret && mcpAuthSettingsChanged(initial, authType, oauthConfig, url)
 }
+
+private fun mcpAuthSettingsChanged(
+    initial: McpServerItem,
+    authType: McpAuthType,
+    oauthConfig: OAuth2Config,
+    url: String
+): Boolean = authType != initial.authType || (authType == McpAuthType.OAUTH2 && mcpOAuthChanged(initial, oauthConfig, url))
 
 private fun mcpOAuthChanged(initial: McpServerItem, oauthConfig: OAuth2Config, url: String): Boolean =
     !initial.oauthConfig.sameSettingsAs(oauthConfig) || initial.url.trim() != url.trim()
+
+@Composable
+private fun McpAuthTypeChips(authType: McpAuthType, onAuthTypeChange: (McpAuthType) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(
+            selected = authType == McpAuthType.NONE,
+            onClick = { onAuthTypeChange(McpAuthType.NONE) },
+            label = { Text(tx("None")) }
+        )
+        FilterChip(
+            selected = authType == McpAuthType.BEARER,
+            onClick = { onAuthTypeChange(McpAuthType.BEARER) },
+            label = { Text(tx("Bearer token")) }
+        )
+        FilterChip(
+            selected = authType == McpAuthType.CUSTOM_HEADER,
+            onClick = { onAuthTypeChange(McpAuthType.CUSTOM_HEADER) },
+            label = { Text(tx("Custom header")) }
+        )
+        FilterChip(
+            selected = authType == McpAuthType.OAUTH2,
+            onClick = { onAuthTypeChange(McpAuthType.OAUTH2) },
+            label = { Text(tx("OAuth 2.0")) }
+        )
+    }
+}
+
+/** Header name (custom header only) and secret fields for bearer and custom-header auth. */
+@Composable
+private fun McpCredentialFields(
+    authType: McpAuthType,
+    authHeaderName: String,
+    onHeaderNameChange: (String) -> Unit,
+    authSecret: String,
+    onSecretChange: (String) -> Unit
+) {
+    if (authType == McpAuthType.CUSTOM_HEADER) {
+        OutlinedTextField(
+            value = authHeaderName,
+            onValueChange = { onHeaderNameChange(it.take(128)) },
+            label = { Text(tx("Header name")) },
+            singleLine = true,
+            isError = authHeaderName.isNotBlank() && !isValidMcpHeaderName(authHeaderName),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().testTag("mcp-auth-header")
+        )
+    }
+    OutlinedTextField(
+        value = authSecret,
+        onValueChange = { onSecretChange(it.take(4_096)) },
+        label = { Text(if (authType == McpAuthType.BEARER) tx("Bearer token") else tx("API key or header value")) },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        isError = authSecret.isNotBlank() && (authSecret.any { it == '\r' || it == '\n' } || authSecret.length > 4_096),
+        supportingText = { Text(tx("Stored encrypted on this device. Never include the token in the server URL.")) },
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().testTag("mcp-auth-secret")
+    )
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -496,28 +562,7 @@ private fun AddMcpServerSheet(
             )
 
             Text(tx("Authentication"), fontWeight = FontWeight.Medium, color = Ink)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = authType == McpAuthType.NONE,
-                    onClick = { authType = McpAuthType.NONE },
-                    label = { Text(tx("None")) }
-                )
-                FilterChip(
-                    selected = authType == McpAuthType.BEARER,
-                    onClick = { authType = McpAuthType.BEARER },
-                    label = { Text(tx("Bearer token")) }
-                )
-                FilterChip(
-                    selected = authType == McpAuthType.CUSTOM_HEADER,
-                    onClick = { authType = McpAuthType.CUSTOM_HEADER },
-                    label = { Text(tx("Custom header")) }
-                )
-                FilterChip(
-                    selected = authType == McpAuthType.OAUTH2,
-                    onClick = { authType = McpAuthType.OAUTH2 },
-                    label = { Text(tx("OAuth 2.0")) }
-                )
-            }
+            McpAuthTypeChips(authType = authType, onAuthTypeChange = { authType = it })
             if (authType == McpAuthType.OAUTH2) {
                 Text(
                     tx("Uses OAuth 2.0 Authorization Code with PKCE. No client secret is stored in the app."),
@@ -572,27 +617,12 @@ private fun AddMcpServerSheet(
                     color = Ink.copy(alpha = 0.62f)
                 )
             } else if (authType != McpAuthType.NONE) {
-                if (authType == McpAuthType.CUSTOM_HEADER) {
-                    OutlinedTextField(
-                        value = authHeaderName,
-                        onValueChange = { authHeaderName = it.take(128) },
-                        label = { Text(tx("Header name")) },
-                        singleLine = true,
-                        isError = authHeaderName.isNotBlank() && !isValidMcpHeaderName(authHeaderName),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().testTag("mcp-auth-header")
-                    )
-                }
-                OutlinedTextField(
-                    value = authSecret,
-                    onValueChange = { authSecret = it.take(4_096) },
-                    label = { Text(if (authType == McpAuthType.BEARER) tx("Bearer token") else tx("API key or header value")) },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    isError = authSecret.isNotBlank() && (authSecret.any { it == '\r' || it == '\n' } || authSecret.length > 4_096),
-                    supportingText = { Text(tx("Stored encrypted on this device. Never include the token in the server URL.")) },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("mcp-auth-secret")
+                McpCredentialFields(
+                    authType = authType,
+                    authHeaderName = authHeaderName,
+                    onHeaderNameChange = { authHeaderName = it },
+                    authSecret = authSecret,
+                    onSecretChange = { authSecret = it }
                 )
             }
 
