@@ -344,6 +344,39 @@ fun SimpleMcpScreen(
     }
 }
 
+/** Whether the chosen authentication has what it needs: a usable credential, a valid header name, or a complete OAuth setup. */
+private fun mcpAuthIsValid(
+    authType: McpAuthType,
+    oauthConfig: OAuth2Config,
+    authSecret: String,
+    canKeepSavedCredential: Boolean,
+    authHeaderName: String
+): Boolean {
+    val suppliedCredentialIsValid = authSecret.isNotBlank() && authSecret.length <= 4_096 &&
+        authSecret.none { it == '\r' || it == '\n' }
+    return when (authType) {
+        McpAuthType.NONE -> true
+        McpAuthType.OAUTH2 -> oauthConfig.validationError() == null
+        McpAuthType.BEARER, McpAuthType.CUSTOM_HEADER ->
+            (suppliedCredentialIsValid || (authSecret.isBlank() && canKeepSavedCredential)) &&
+                (authType != McpAuthType.CUSTOM_HEADER || isValidMcpHeaderName(authHeaderName))
+    }
+}
+
+/** A saved credential is cleared only when the user switched auth type or changed OAuth/URL settings and left the secret blank. */
+private fun mcpShouldClearSecret(
+    initial: McpServerItem?,
+    authType: McpAuthType,
+    authSecret: String,
+    url: String,
+    oauthConfig: OAuth2Config
+): Boolean {
+    if (initial == null || authType == McpAuthType.NONE || authSecret.isNotBlank()) return false
+    if (authType != initial.authType) return true
+    return authType == McpAuthType.OAUTH2 &&
+        (!initial.oauthConfig.sameSettingsAs(oauthConfig) || initial.url.trim() != url.trim())
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddMcpServerSheet(
@@ -370,14 +403,7 @@ private fun AddMcpServerSheet(
     ).normalized()
     val urlValid = isValidMcpServerUrl(url)
     val canKeepSavedCredential = initial != null && initial.authType == authType && !initial.authSecret.isNullOrBlank()
-    val suppliedCredentialIsValid = authSecret.isNotBlank() && authSecret.length <= 4_096 && authSecret.none { it == '\r' || it == '\n' }
-    val authValid = when (authType) {
-        McpAuthType.NONE -> true
-        McpAuthType.OAUTH2 -> oauthConfig.validationError() == null
-        McpAuthType.BEARER, McpAuthType.CUSTOM_HEADER ->
-            (suppliedCredentialIsValid || (authSecret.isBlank() && canKeepSavedCredential)) &&
-                (authType != McpAuthType.CUSTOM_HEADER || isValidMcpHeaderName(authHeaderName))
-    }
+    val authValid = mcpAuthIsValid(authType, oauthConfig, authSecret, canKeepSavedCredential, authHeaderName)
     val valid = name.isNotBlank() && urlValid && authValid
 
     fun draftServer(): McpServerItem = McpServerItem(
@@ -401,10 +427,7 @@ private fun AddMcpServerSheet(
         },
         allowedToolNames = initial?.allowedToolNames.orEmpty(),
         oauthConfig = oauthConfig.takeIf { authType == McpAuthType.OAUTH2 },
-        clearAuthSecret = initial != null && authType != McpAuthType.NONE && authSecret.isBlank() &&
-            (authType != initial.authType ||
-                (authType == McpAuthType.OAUTH2 &&
-                    (!initial.oauthConfig.sameSettingsAs(oauthConfig) || initial.url.trim() != url.trim())))
+        clearAuthSecret = mcpShouldClearSecret(initial, authType, authSecret, url, oauthConfig)
     )
 
     PaperBottomSheet(
