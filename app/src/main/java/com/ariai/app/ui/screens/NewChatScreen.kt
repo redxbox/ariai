@@ -1075,77 +1075,36 @@ fun NewChatScreen(
                         .testTag("chat-thinking-chip")
                 )
                 Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp)
-                ) {
-                    items(count = messages.size, key = { i -> messages[i].id }) { i ->
-                        val m = messages[i]
-                        val isError = m.status == MessageStatus.ERROR
-                        val canRetry = retryableAssistantMessages[i]
-                        when (m.role) {
-                            MessageRole.SYSTEM -> AppearIn(m.id) { CompressedNotice() }
-                            MessageRole.USER -> AppearIn(m.id) { UserBubble(m.content, m.attachments, fontSize) }
-                            else -> AppearIn(m.id) {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (i == messages.lastIndex && toolExecutionUpdates.isNotEmpty()) {
-                                        ToolExecutionTimeline(toolExecutionUpdates)
-                                    }
-                                    if (showCompletedTiming && i == messages.lastIndex) {
-                                        GenerationStatus(
-                                            label = completedStatus,
-                                            elapsedSeconds = completedGenerationSeconds ?: 0L,
-                                            active = false
-                                        )
-                                    }
-                                    val branchIds = branchNavigationIds(m.id, m.branchChildren)
-                                    AssistantBlock(
-                                        text = m.content,
-                                        fontSize = fontSize,
-                                        imagePath = m.imagePath,
-                                        isError = isError,
-                                        retryable = canRetry && !isStreaming && !isSending,
-                                        onCopy = { copyToClipboard(m.content) },
-                                        onShare = { shareText(m.content) },
-                                        onEdit = { editingImage = m },
-                                        onSave = { m.imagePath?.let { saveImage(it) } },
-                                        onBranch = { onBranchMessage(m) },
-                                        onRetry = { onRegenerate(m) }
-                                    )
-                                    if (branchIds.size > 1) {
-                                        BranchNavigator(
-                                            messageId = m.id,
-                                            branchMessageIds = branchIds,
-                                            onNavigate = onNavigateToBranch
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (hasStreamingText) {
-                        item(key = "streaming") {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (generationActive) {
-                                    GenerationWorkCard(waitingStatus, elapsedGenerationSeconds, toolExecutionUpdates, stages = waitingStages)
-                                } else {
-                                    ToolExecutionTimeline(toolExecutionUpdates)
-                                }
-                                AssistantBlock(text = currentStreamingContent, streaming = isStreaming, fontSize = fontSize)
-                            }
-                        }
-                    } else if (showWaitingStatus) {
-                        item(key = "waiting-status") {
-                            GenerationWorkCard(waitingStatus, elapsedGenerationSeconds, toolExecutionUpdates, stages = waitingStages)
-                        }
-                    } else if (toolExecutionUpdates.isNotEmpty() && messages.lastOrNull()?.role != MessageRole.ASSISTANT) {
-                        item(key = "tool-timeline") {
-                            ToolExecutionTimeline(toolExecutionUpdates)
-                        }
-                    }
-                }
+                    ChatMessageList(
+                        listState = listState,
+                        state = ChatMessageListState(
+                            messages = messages,
+                            retryableAssistantMessages = retryableAssistantMessages,
+                            toolExecutionUpdates = toolExecutionUpdates,
+                            showCompletedTiming = showCompletedTiming,
+                            completedStatus = completedStatus,
+                            completedGenerationSeconds = completedGenerationSeconds,
+                            isStreaming = isStreaming,
+                            isSending = isSending,
+                            fontSize = fontSize,
+                            hasStreamingText = hasStreamingText,
+                            showWaitingStatus = showWaitingStatus,
+                            generationActive = generationActive,
+                            waitingStatus = waitingStatus,
+                            elapsedGenerationSeconds = elapsedGenerationSeconds,
+                            waitingStages = waitingStages,
+                            currentStreamingContent = currentStreamingContent
+                        ),
+                        actions = ChatMessageActions(
+                            copyToClipboard = ::copyToClipboard,
+                            shareText = ::shareText,
+                            saveImage = ::saveImage,
+                            onEditImage = { editingImage = it },
+                            onBranchMessage = onBranchMessage,
+                            onRegenerate = onRegenerate,
+                            onNavigateToBranch = onNavigateToBranch
+                        )
+                    )
                     ScrollJumpControls(
                         listState = listState,
                         onTop = { scope.launch { listState.animateScrollToItem(0) } },
@@ -1160,6 +1119,133 @@ fun NewChatScreen(
                 }
             }
 
+        }
+    }
+}
+
+private data class ChatMessageListState(
+    val messages: List<ChatMessage>,
+    val retryableAssistantMessages: List<Boolean>,
+    val toolExecutionUpdates: List<ToolExecutionUpdate>,
+    val showCompletedTiming: Boolean,
+    val completedStatus: String,
+    val completedGenerationSeconds: Long?,
+    val isStreaming: Boolean,
+    val isSending: Boolean,
+    val fontSize: Int,
+    val hasStreamingText: Boolean,
+    val showWaitingStatus: Boolean,
+    val generationActive: Boolean,
+    val waitingStatus: String,
+    val elapsedGenerationSeconds: Long,
+    val waitingStages: List<GenerationStage>,
+    val currentStreamingContent: String
+)
+
+private data class ChatMessageActions(
+    val copyToClipboard: (String) -> Unit,
+    val shareText: (String) -> Unit,
+    val saveImage: (String) -> Unit,
+    val onEditImage: (ChatMessage) -> Unit,
+    val onBranchMessage: (ChatMessage) -> Unit,
+    val onRegenerate: (ChatMessage) -> Unit,
+    val onNavigateToBranch: (String) -> Unit
+)
+
+@Composable
+private fun ChatMessageList(
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    state: ChatMessageListState,
+    actions: ChatMessageActions
+) {
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        items(count = state.messages.size, key = { i -> state.messages[i].id }) { i ->
+            val message = state.messages[i]
+            val isError = message.status == MessageStatus.ERROR
+            val canRetry = state.retryableAssistantMessages[i]
+            when (message.role) {
+                MessageRole.SYSTEM -> AppearIn(message.id) { CompressedNotice() }
+                MessageRole.USER -> AppearIn(message.id) {
+                    UserBubble(message.content, message.attachments, state.fontSize)
+                }
+                else -> AppearIn(message.id) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (i == state.messages.lastIndex && state.toolExecutionUpdates.isNotEmpty()) {
+                            ToolExecutionTimeline(state.toolExecutionUpdates)
+                        }
+                        if (state.showCompletedTiming && i == state.messages.lastIndex) {
+                            GenerationStatus(
+                                label = state.completedStatus,
+                                elapsedSeconds = state.completedGenerationSeconds ?: 0L,
+                                active = false
+                            )
+                        }
+                        val branchIds = branchNavigationIds(message.id, message.branchChildren)
+                        AssistantBlock(
+                            text = message.content,
+                            fontSize = state.fontSize,
+                            imagePath = message.imagePath,
+                            isError = isError,
+                            retryable = canRetry && !state.isStreaming && !state.isSending,
+                            onCopy = { actions.copyToClipboard(message.content) },
+                            onShare = { actions.shareText(message.content) },
+                            onEdit = { actions.onEditImage(message) },
+                            onSave = { message.imagePath?.let(actions.saveImage) },
+                            onBranch = { actions.onBranchMessage(message) },
+                            onRetry = { actions.onRegenerate(message) }
+                        )
+                        if (branchIds.size > 1) {
+                            BranchNavigator(
+                                messageId = message.id,
+                                branchMessageIds = branchIds,
+                                onNavigate = actions.onNavigateToBranch
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (state.hasStreamingText) {
+            item(key = "streaming") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.generationActive) {
+                        GenerationWorkCard(
+                            state.waitingStatus,
+                            state.elapsedGenerationSeconds,
+                            state.toolExecutionUpdates,
+                            stages = state.waitingStages
+                        )
+                    } else {
+                        ToolExecutionTimeline(state.toolExecutionUpdates)
+                    }
+                    AssistantBlock(
+                        text = state.currentStreamingContent,
+                        streaming = state.isStreaming,
+                        fontSize = state.fontSize
+                    )
+                }
+            }
+        } else if (state.showWaitingStatus) {
+            item(key = "waiting-status") {
+                GenerationWorkCard(
+                    state.waitingStatus,
+                    state.elapsedGenerationSeconds,
+                    state.toolExecutionUpdates,
+                    stages = state.waitingStages
+                )
+            }
+        } else if (
+            state.toolExecutionUpdates.isNotEmpty() &&
+            state.messages.lastOrNull()?.role != MessageRole.ASSISTANT
+        ) {
+            item(key = "tool-timeline") {
+                ToolExecutionTimeline(state.toolExecutionUpdates)
+            }
         }
     }
 }
