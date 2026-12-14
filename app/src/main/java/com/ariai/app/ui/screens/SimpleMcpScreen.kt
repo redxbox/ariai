@@ -522,6 +522,43 @@ private class McpServerDraft(val initial: McpServerItem?) {
     )
 }
 
+/** Name, transport, and server URL fields with the URL validation message. */
+@Composable
+private fun McpServerBasicFields(draft: McpServerDraft) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+        OutlinedTextField(
+            value = draft.name,
+            onValueChange = { draft.name = it.take(64) },
+            label = { Text(tx("Name")) },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().testTag("mcp-server-name")
+        )
+
+        Text(tx("Transport"), fontWeight = FontWeight.Medium, color = Ink)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            McpTransport.values().forEach { item ->
+                FilterChip(selected = draft.transport == item, onClick = { draft.transport = item }, label = { Text(item.label) })
+            }
+        }
+
+        val urlInvalid = draft.url.isNotBlank() && !draft.urlValid
+        OutlinedTextField(
+            value = draft.url,
+            onValueChange = { draft.url = it.take(2_048) },
+            label = { Text(tx("Server URL")) },
+            placeholder = { Text("https://") },
+            singleLine = true,
+            isError = urlInvalid,
+            supportingText = if (urlInvalid) {
+                { Text(tx("Use HTTPS for remote servers. HTTP is allowed only for localhost testing; do not put credentials in the URL.")) }
+            } else null,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().testTag("mcp-server-url")
+        )
+    }
+}
+
 /** OAuth endpoint, client and scope fields, the redirect URI, and the connection status line. */
 @Composable
 private fun McpOAuthFields(draft: McpServerDraft) {
@@ -611,36 +648,7 @@ private fun AddMcpServerSheet(
                 color = Ink.copy(alpha = 0.62f)
             )
 
-            OutlinedTextField(
-                value = draft.name,
-                onValueChange = { draft.name = it.take(64) },
-                label = { Text(tx("Name")) },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().testTag("mcp-server-name")
-            )
-
-            Text(tx("Transport"), fontWeight = FontWeight.Medium, color = Ink)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                McpTransport.values().forEach { item ->
-                    FilterChip(selected = draft.transport == item, onClick = { draft.transport = item }, label = { Text(item.label) })
-                }
-            }
-
-            val urlInvalid = draft.url.isNotBlank() && !draft.urlValid
-            OutlinedTextField(
-                value = draft.url,
-                onValueChange = { draft.url = it.take(2_048) },
-                label = { Text(tx("Server URL")) },
-                placeholder = { Text("https://") },
-                singleLine = true,
-                isError = urlInvalid,
-                supportingText = if (urlInvalid) {
-                    { Text(tx("Use HTTPS for remote servers. HTTP is allowed only for localhost testing; do not put credentials in the URL.")) }
-                } else null,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().testTag("mcp-server-url")
-            )
+            McpServerBasicFields(draft)
 
             Text(tx("Authentication"), fontWeight = FontWeight.Medium, color = Ink)
             McpAuthTypeChips(authType = draft.authType, onAuthTypeChange = { draft.authType = it })
