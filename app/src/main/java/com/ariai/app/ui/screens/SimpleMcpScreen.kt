@@ -615,6 +615,53 @@ private fun McpOAuthFields(draft: McpServerDraft) {
     }
 }
 
+/** Authentication type chips, then OAuth or credential fields for the chosen type. */
+@Composable
+private fun McpAuthFields(draft: McpServerDraft) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+        Text(tx("Authentication"), fontWeight = FontWeight.Medium, color = Ink)
+        McpAuthTypeChips(authType = draft.authType, onAuthTypeChange = { draft.authType = it })
+        if (draft.authType == McpAuthType.OAUTH2) {
+            McpOAuthFields(draft)
+        } else if (draft.authType != McpAuthType.NONE) {
+            McpCredentialFields(
+                authType = draft.authType,
+                authHeaderName = draft.authHeaderName,
+                onHeaderNameChange = { draft.authHeaderName = it },
+                authSecret = draft.authSecret,
+                onSecretChange = { draft.authSecret = it }
+            )
+        }
+    }
+}
+
+/** Connect-with-OAuth (OAuth only) and Save buttons, enabled only when the draft is valid. */
+@Composable
+private fun McpSaveActions(
+    draft: McpServerDraft,
+    onSave: (McpServerItem) -> Unit,
+    onAuthorizeOAuth: (McpServerItem) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+        if (draft.authType == McpAuthType.OAUTH2) {
+            OutlinedButton(
+                onClick = { onAuthorizeOAuth(draft.toServer()) },
+                enabled = draft.isValid,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("mcp-oauth-connect")
+            ) { Text(tx("Connect with OAuth"), fontWeight = FontWeight.SemiBold) }
+        }
+
+        Button(
+            onClick = { onSave(draft.toServer()) },
+            enabled = draft.isValid,
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Accent),
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("mcp-server-save")
+        ) { Text(tx("Save"), fontWeight = FontWeight.SemiBold) }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddMcpServerSheet(
@@ -650,36 +697,8 @@ private fun AddMcpServerSheet(
 
             McpServerBasicFields(draft)
 
-            Text(tx("Authentication"), fontWeight = FontWeight.Medium, color = Ink)
-            McpAuthTypeChips(authType = draft.authType, onAuthTypeChange = { draft.authType = it })
-            if (draft.authType == McpAuthType.OAUTH2) {
-                McpOAuthFields(draft)
-            } else if (draft.authType != McpAuthType.NONE) {
-                McpCredentialFields(
-                    authType = draft.authType,
-                    authHeaderName = draft.authHeaderName,
-                    onHeaderNameChange = { draft.authHeaderName = it },
-                    authSecret = draft.authSecret,
-                    onSecretChange = { draft.authSecret = it }
-                )
-            }
-
-            if (draft.authType == McpAuthType.OAUTH2) {
-                OutlinedButton(
-                    onClick = { onAuthorizeOAuth(draft.toServer()) },
-                    enabled = draft.isValid,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("mcp-oauth-connect")
-                ) { Text(tx("Connect with OAuth"), fontWeight = FontWeight.SemiBold) }
-            }
-
-            Button(
-                onClick = { onSave(draft.toServer()) },
-                enabled = draft.isValid,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Accent),
-                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("mcp-server-save")
-            ) { Text(tx("Save"), fontWeight = FontWeight.SemiBold) }
+            McpAuthFields(draft)
+            McpSaveActions(draft, onSave, onAuthorizeOAuth)
         }
     }
 }
