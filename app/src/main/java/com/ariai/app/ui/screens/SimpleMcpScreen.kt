@@ -522,6 +522,25 @@ private class McpServerDraft(val initial: McpServerItem?) {
     )
 }
 
+/** Sheet title and note: new servers start disabled; saved servers keep their credential when left blank. */
+@Composable
+private fun McpSheetHeader(isNew: Boolean) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+        Text(tx(if (isNew) "Add MCP server" else "Edit MCP server"), fontWeight = FontWeight.SemiBold, fontSize = 18.sp, color = Ink)
+        Text(
+            tx(
+                if (isNew) {
+                    "New servers start disabled. Enable only servers you trust; a server may read or change data when its tools are called."
+                } else {
+                    "Leave the credential blank to keep the saved value."
+                }
+            ),
+            fontSize = 12.sp,
+            color = Ink.copy(alpha = 0.62f)
+        )
+    }
+}
+
 /** Name, transport, and server URL fields with the URL validation message. */
 @Composable
 private fun McpServerBasicFields(draft: McpServerDraft) {
@@ -684,16 +703,7 @@ private fun AddMcpServerSheet(
                 .imePadding().padding(horizontal = 20.dp).padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
-            Text(tx(if (initial == null) "Add MCP server" else "Edit MCP server"), fontWeight = FontWeight.SemiBold, fontSize = 18.sp, color = Ink)
-            Text(
-                tx(if (initial == null) {
-                    "New servers start disabled. Enable only servers you trust; a server may read or change data when its tools are called."
-                } else {
-                    "Leave the credential blank to keep the saved value."
-                }),
-                fontSize = 12.sp,
-                color = Ink.copy(alpha = 0.62f)
-            )
+            McpSheetHeader(isNew = initial == null)
 
             McpServerBasicFields(draft)
 
