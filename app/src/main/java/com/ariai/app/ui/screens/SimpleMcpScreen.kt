@@ -455,36 +455,49 @@ private fun McpCredentialFields(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AddMcpServerSheet(
-    initial: McpServerItem?,
-    onSave: (McpServerItem) -> Unit,
-    onAuthorizeOAuth: (McpServerItem) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var name by remember(initial?.id) { mutableStateOf(initial?.name.orEmpty()) }
-    var url by remember(initial?.id) { mutableStateOf(initial?.url.orEmpty()) }
-    var transport by remember(initial?.id) { mutableStateOf(initial?.transport ?: McpTransport.STREAMABLE_HTTP) }
-    var authType by remember(initial?.id) { mutableStateOf(initial?.authType ?: McpAuthType.NONE) }
-    var authHeaderName by remember(initial?.id) { mutableStateOf(initial?.authHeaderName ?: "X-API-Key") }
-    var authSecret by remember(initial?.id) { mutableStateOf("") }
-    var oauthAuthorizationEndpoint by remember(initial?.id) { mutableStateOf(initial?.oauthConfig?.authorizationEndpoint.orEmpty()) }
-    var oauthTokenEndpoint by remember(initial?.id) { mutableStateOf(initial?.oauthConfig?.tokenEndpoint.orEmpty()) }
-    var oauthClientId by remember(initial?.id) { mutableStateOf(initial?.oauthConfig?.clientId.orEmpty()) }
-    var oauthScopes by remember(initial?.id) { mutableStateOf(initial?.oauthConfig?.scopes.orEmpty()) }
-    val oauthConfig = OAuth2Config(
-        authorizationEndpoint = oauthAuthorizationEndpoint,
-        tokenEndpoint = oauthTokenEndpoint,
-        clientId = oauthClientId,
-        scopes = oauthScopes
-    ).normalized()
-    val urlValid = isValidMcpServerUrl(url)
-    val canKeepSavedCredential = initial != null && initial.authType == authType && !initial.authSecret.isNullOrBlank()
-    val authValid = mcpAuthIsValid(authType, oauthConfig, authSecret, canKeepSavedCredential, authHeaderName)
-    val valid = name.isNotBlank() && urlValid && authValid
+/** Form state for the add/edit MCP server sheet. A new instance is created whenever the edited server changes. */
+private class McpServerDraft(val initial: McpServerItem?) {
+    var name by mutableStateOf(initial?.name.orEmpty())
+    var url by mutableStateOf(initial?.url.orEmpty())
+    var transport by mutableStateOf(initial?.transport ?: McpTransport.STREAMABLE_HTTP)
+    var authType by mutableStateOf(initial?.authType ?: McpAuthType.NONE)
+    var authHeaderName by mutableStateOf(initial?.authHeaderName ?: "X-API-Key")
+    var authSecret by mutableStateOf("")
+    var oauthAuthorizationEndpoint by mutableStateOf(initial?.oauthConfig?.authorizationEndpoint.orEmpty())
+    var oauthTokenEndpoint by mutableStateOf(initial?.oauthConfig?.tokenEndpoint.orEmpty())
+    var oauthClientId by mutableStateOf(initial?.oauthConfig?.clientId.orEmpty())
+    var oauthScopes by mutableStateOf(initial?.oauthConfig?.scopes.orEmpty())
 
-    fun draftServer(): McpServerItem = McpServerItem(
+    val oauthConfig: OAuth2Config
+        get() = OAuth2Config(
+            authorizationEndpoint = oauthAuthorizationEndpoint,
+            tokenEndpoint = oauthTokenEndpoint,
+            clientId = oauthClientId,
+            scopes = oauthScopes
+        ).normalized()
+
+    val urlValid: Boolean
+        get() = isValidMcpServerUrl(url)
+
+    private val canKeepSavedCredential: Boolean
+        get() = initial != null && initial.authType == authType && !initial.authSecret.isNullOrBlank()
+
+    val isValid: Boolean
+        get() {
+            val authValid = mcpAuthIsValid(authType, oauthConfig, authSecret, canKeepSavedCredential, authHeaderName)
+            return name.isNotBlank() && urlValid && authValid
+        }
+
+    /** True when the saved server already has OAuth tokens for the same settings and URL. */
+    val oauthAlreadyConnected: Boolean
+        get() {
+            val saved = initial ?: return false
+            return saved.authType == McpAuthType.OAUTH2 &&
+                saved.oauthConfig.sameSettingsAs(oauthConfig) && saved.url.trim() == url.trim() &&
+                !saved.authSecret.isNullOrBlank()
+        }
+
+    fun toServer(): McpServerItem = McpServerItem(
         id = initial?.id ?: java.util.UUID.randomUUID().toString(),
         name = name.trim(),
         url = url.trim(),
@@ -507,6 +520,73 @@ private fun AddMcpServerSheet(
         oauthConfig = oauthConfig.takeIf { authType == McpAuthType.OAUTH2 },
         clearAuthSecret = mcpShouldClearSecret(initial, authType, authSecret, url, oauthConfig)
     )
+}
+
+/** OAuth endpoint, client and scope fields, the redirect URI, and the connection status line. */
+@Composable
+private fun McpOAuthFields(draft: McpServerDraft) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+        Text(
+            tx("Uses OAuth 2.0 Authorization Code with PKCE. No client secret is stored in the app."),
+            fontSize = 12.sp,
+            color = Ink.copy(alpha = 0.62f)
+        )
+        OutlinedTextField(
+            value = draft.oauthAuthorizationEndpoint,
+            onValueChange = { draft.oauthAuthorizationEndpoint = it.take(OAuth2Config.MAX_ENDPOINT_LENGTH) },
+            label = { Text(tx("Authorization endpoint (HTTPS)")) },
+            singleLine = true,
+            isError = draft.oauthAuthorizationEndpoint.isNotBlank() && !isValidOAuth2Endpoint(draft.oauthAuthorizationEndpoint),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().testTag("mcp-oauth-authorization-endpoint")
+        )
+        OutlinedTextField(
+            value = draft.oauthTokenEndpoint,
+            onValueChange = { draft.oauthTokenEndpoint = it.take(OAuth2Config.MAX_ENDPOINT_LENGTH) },
+            label = { Text(tx("Token endpoint (HTTPS)")) },
+            singleLine = true,
+            isError = draft.oauthTokenEndpoint.isNotBlank() && !isValidOAuth2Endpoint(draft.oauthTokenEndpoint),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().testTag("mcp-oauth-token-endpoint")
+        )
+        OutlinedTextField(
+            value = draft.oauthClientId,
+            onValueChange = { draft.oauthClientId = it.take(OAuth2Config.MAX_CLIENT_ID_LENGTH) },
+            label = { Text(tx("OAuth client ID")) },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().testTag("mcp-oauth-client-id")
+        )
+        OutlinedTextField(
+            value = draft.oauthScopes,
+            onValueChange = { draft.oauthScopes = it.take(OAuth2Config.MAX_SCOPES_LENGTH) },
+            label = { Text(tx("Scopes (space-separated)")) },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().testTag("mcp-oauth-scopes")
+        )
+        Text(tx("Redirect URI"), fontSize = 12.sp, color = Ink.copy(alpha = 0.62f))
+        SelectionContainer {
+            Text(OAuth2Config.DEFAULT_REDIRECT_URI, fontSize = 13.sp, color = Ink)
+        }
+        Text(
+            if (draft.oauthAlreadyConnected) tx("OAuth connected; tokens are stored encrypted on this device.")
+            else tx("Save and connect to authorize this MCP server."),
+            fontSize = 12.sp,
+            color = Ink.copy(alpha = 0.62f)
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddMcpServerSheet(
+    initial: McpServerItem?,
+    onSave: (McpServerItem) -> Unit,
+    onAuthorizeOAuth: (McpServerItem) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val draft = remember(initial?.id) { McpServerDraft(initial) }
 
     PaperBottomSheet(
         onDismissRequest = onDismiss,
@@ -532,8 +612,8 @@ private fun AddMcpServerSheet(
             )
 
             OutlinedTextField(
-                value = name,
-                onValueChange = { name = it.take(64) },
+                value = draft.name,
+                onValueChange = { draft.name = it.take(64) },
                 label = { Text(tx("Name")) },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
@@ -543,18 +623,19 @@ private fun AddMcpServerSheet(
             Text(tx("Transport"), fontWeight = FontWeight.Medium, color = Ink)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 McpTransport.values().forEach { item ->
-                    FilterChip(selected = transport == item, onClick = { transport = item }, label = { Text(item.label) })
+                    FilterChip(selected = draft.transport == item, onClick = { draft.transport = item }, label = { Text(item.label) })
                 }
             }
 
+            val urlInvalid = draft.url.isNotBlank() && !draft.urlValid
             OutlinedTextField(
-                value = url,
-                onValueChange = { url = it.take(2_048) },
+                value = draft.url,
+                onValueChange = { draft.url = it.take(2_048) },
                 label = { Text(tx("Server URL")) },
                 placeholder = { Text("https://") },
                 singleLine = true,
-                isError = url.isNotBlank() && !urlValid,
-                supportingText = if (url.isNotBlank() && !urlValid) {
+                isError = urlInvalid,
+                supportingText = if (urlInvalid) {
                     { Text(tx("Use HTTPS for remote servers. HTTP is allowed only for localhost testing; do not put credentials in the URL.")) }
                 } else null,
                 shape = RoundedCornerShape(14.dp),
@@ -562,82 +643,31 @@ private fun AddMcpServerSheet(
             )
 
             Text(tx("Authentication"), fontWeight = FontWeight.Medium, color = Ink)
-            McpAuthTypeChips(authType = authType, onAuthTypeChange = { authType = it })
-            if (authType == McpAuthType.OAUTH2) {
-                Text(
-                    tx("Uses OAuth 2.0 Authorization Code with PKCE. No client secret is stored in the app."),
-                    fontSize = 12.sp,
-                    color = Ink.copy(alpha = 0.62f)
-                )
-                OutlinedTextField(
-                    value = oauthAuthorizationEndpoint,
-                    onValueChange = { oauthAuthorizationEndpoint = it.take(OAuth2Config.MAX_ENDPOINT_LENGTH) },
-                    label = { Text(tx("Authorization endpoint (HTTPS)")) },
-                    singleLine = true,
-                    isError = oauthAuthorizationEndpoint.isNotBlank() && !isValidOAuth2Endpoint(oauthAuthorizationEndpoint),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("mcp-oauth-authorization-endpoint")
-                )
-                OutlinedTextField(
-                    value = oauthTokenEndpoint,
-                    onValueChange = { oauthTokenEndpoint = it.take(OAuth2Config.MAX_ENDPOINT_LENGTH) },
-                    label = { Text(tx("Token endpoint (HTTPS)")) },
-                    singleLine = true,
-                    isError = oauthTokenEndpoint.isNotBlank() && !isValidOAuth2Endpoint(oauthTokenEndpoint),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("mcp-oauth-token-endpoint")
-                )
-                OutlinedTextField(
-                    value = oauthClientId,
-                    onValueChange = { oauthClientId = it.take(OAuth2Config.MAX_CLIENT_ID_LENGTH) },
-                    label = { Text(tx("OAuth client ID")) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("mcp-oauth-client-id")
-                )
-                OutlinedTextField(
-                    value = oauthScopes,
-                    onValueChange = { oauthScopes = it.take(OAuth2Config.MAX_SCOPES_LENGTH) },
-                    label = { Text(tx("Scopes (space-separated)")) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("mcp-oauth-scopes")
-                )
-                Text(tx("Redirect URI"), fontSize = 12.sp, color = Ink.copy(alpha = 0.62f))
-                SelectionContainer {
-                    Text(OAuth2Config.DEFAULT_REDIRECT_URI, fontSize = 13.sp, color = Ink)
-                }
-                Text(
-                    if (initial?.authType == McpAuthType.OAUTH2 &&
-                        initial.oauthConfig.sameSettingsAs(oauthConfig) && initial.url.trim() == url.trim() &&
-                        !initial.authSecret.isNullOrBlank()
-                    ) tx("OAuth connected; tokens are stored encrypted on this device.")
-                    else tx("Save and connect to authorize this MCP server."),
-                    fontSize = 12.sp,
-                    color = Ink.copy(alpha = 0.62f)
-                )
-            } else if (authType != McpAuthType.NONE) {
+            McpAuthTypeChips(authType = draft.authType, onAuthTypeChange = { draft.authType = it })
+            if (draft.authType == McpAuthType.OAUTH2) {
+                McpOAuthFields(draft)
+            } else if (draft.authType != McpAuthType.NONE) {
                 McpCredentialFields(
-                    authType = authType,
-                    authHeaderName = authHeaderName,
-                    onHeaderNameChange = { authHeaderName = it },
-                    authSecret = authSecret,
-                    onSecretChange = { authSecret = it }
+                    authType = draft.authType,
+                    authHeaderName = draft.authHeaderName,
+                    onHeaderNameChange = { draft.authHeaderName = it },
+                    authSecret = draft.authSecret,
+                    onSecretChange = { draft.authSecret = it }
                 )
             }
 
-            if (authType == McpAuthType.OAUTH2) {
+            if (draft.authType == McpAuthType.OAUTH2) {
                 OutlinedButton(
-                    onClick = { onAuthorizeOAuth(draftServer()) },
-                    enabled = valid,
+                    onClick = { onAuthorizeOAuth(draft.toServer()) },
+                    enabled = draft.isValid,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("mcp-oauth-connect")
                 ) { Text(tx("Connect with OAuth"), fontWeight = FontWeight.SemiBold) }
             }
 
             Button(
-                onClick = { onSave(draftServer()) },
-                enabled = valid,
+                onClick = { onSave(draft.toServer()) },
+                enabled = draft.isValid,
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Accent),
                 modifier = Modifier.fillMaxWidth().height(48.dp).testTag("mcp-server-save")
