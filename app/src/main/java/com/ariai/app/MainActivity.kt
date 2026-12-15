@@ -104,6 +104,11 @@ class MainActivity : FragmentActivity() {
     }
 }
 
+/** True when the device can authenticate with the sensitive-settings authenticator types. */
+private fun canAuthenticateSensitiveSettings(activity: FragmentActivity): Boolean =
+    androidx.biometric.BiometricManager.from(activity).canAuthenticate(biometricAuthenticatorTypes()) ==
+        androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS
+
 /** Up to six recently used assistant models, most recent first, for the picker's recent group. */
 private fun recentModelKeysOf(messageStats: List<com.ariai.app.data.local.MessageStatRow>): List<String> =
     messageStats.asSequence()
@@ -236,15 +241,11 @@ fun AppRoot(viewModel: AppViewModel) {
             }
             !protectedSettingsAuthenticated -> {
                 val activity = context as? FragmentActivity
-                if (activity == null) {
-                    biometricAuthError = tx("Biometric authentication is unavailable.")
-                } else if (androidx.biometric.BiometricManager.from(activity)
-                        .canAuthenticate(biometricAuthenticatorTypes()) != androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS) {
+                if (activity == null || !canAuthenticateSensitiveSettings(activity)) {
                     biometricAuthError = tx("Biometric authentication is unavailable.")
                 } else {
                     biometricAuthError = null
-                    val authenticated = authenticateSensitiveSettings(activity)
-                    if (authenticated) {
+                    if (authenticateSensitiveSettings(activity)) {
                         protectedSettingsAuthenticated = true
                         biometricAuthError = null
                     } else {
