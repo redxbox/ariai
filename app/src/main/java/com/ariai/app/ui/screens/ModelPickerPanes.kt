@@ -277,8 +277,7 @@ private fun LazyListScope.pickerEntryItems(
     items(entries, key = { "$keyPrefix${it.provider.id}:${it.model.id}" }) { entry ->
         PickerModelRow(
             entry = entry,
-            selected = args.isSelected(entry),
-            favorite = favoriteOf(entry),
+            status = PickerRowStatus(selected = args.isSelected(entry), favorite = favoriteOf(entry)),
             onSelect = { args.onSelectModel(entry.provider.id, entry.model.id) },
             onToggleFavorite = { args.onToggleFavorite(entry.provider.id, entry.model.id) }
         )
@@ -452,8 +451,10 @@ internal fun PickerModelGroupCard(
                 visibleEntries.forEachIndexed { index, entry ->
                     PickerModelRow(
                         entry = entry,
-                        selected = isSelectedModel(entry.provider.id, entry.model.id, selectedProviderId, selectedModelId),
-                        favorite = favorites.contains(favoriteKey(entry.provider.id, entry.model.id)),
+                        status = PickerRowStatus(
+                            selected = isSelectedModel(entry.provider.id, entry.model.id, selectedProviderId, selectedModelId),
+                            favorite = favorites.contains(favoriteKey(entry.provider.id, entry.model.id))
+                        ),
                         onSelect = { onSelectModel(entry.provider.id, entry.model.id) },
                         onToggleFavorite = { onToggleFavorite(entry.provider.id, entry.model.id) }
                     )

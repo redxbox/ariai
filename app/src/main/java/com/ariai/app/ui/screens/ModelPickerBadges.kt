@@ -207,14 +207,18 @@ internal sealed interface PickerGroupMark {
     data class BRAND(val name: String) : PickerGroupMark
 }
 
+/** Selection and favorite flags for one picker row. */
+internal data class PickerRowStatus(val selected: Boolean, val favorite: Boolean)
+
 @Composable
 internal fun PickerModelRow(
     entry: PickerModelEntry,
-    selected: Boolean,
-    favorite: Boolean,
+    status: PickerRowStatus,
     onSelect: () -> Unit,
     onToggleFavorite: () -> Unit
 ) {
+    val selected = status.selected
+    val favorite = status.favorite
     val selectedColor by animateColorAsState(
         targetValue = if (selected) AriTint.copy(alpha = 0.68f) else Color.Transparent,
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
