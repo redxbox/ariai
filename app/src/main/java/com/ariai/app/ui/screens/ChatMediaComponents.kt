@@ -252,10 +252,12 @@ private fun CoroutineScope.launchMaskSubmit(
                     createImageEditMaskFile(
                         bitmap = submittedBitmap,
                         strokes = submittedStrokes,
-                        canvasWidth = submittedCanvasSize.width,
-                        canvasHeight = submittedCanvasSize.height,
-                        brushWidthDp = submittedBrushWidth,
-                        density = density
+                        geometry = MaskGeometry(
+                            canvasWidth = submittedCanvasSize.width,
+                            canvasHeight = submittedCanvasSize.height,
+                            brushWidthDp = submittedBrushWidth,
+                            density = density
+                        )
                     ).also { generatedMask = it }
                 } else null
             }
@@ -275,14 +277,23 @@ private fun CoroutineScope.launchMaskSubmit(
     }
 }
 
+/** Size of the drawing canvas, brush width and screen density used to map strokes onto the image. */
+private data class MaskGeometry(
+    val canvasWidth: Int,
+    val canvasHeight: Int,
+    val brushWidthDp: Float,
+    val density: Float
+)
+
 private fun createImageEditMaskFile(
     bitmap: Bitmap,
     strokes: List<List<Offset>>,
-    canvasWidth: Int,
-    canvasHeight: Int,
-    brushWidthDp: Float,
-    density: Float
+    geometry: MaskGeometry
 ): File {
+    val canvasWidth = geometry.canvasWidth
+    val canvasHeight = geometry.canvasHeight
+    val brushWidthDp = geometry.brushWidthDp
+    val density = geometry.density
     require(canvasWidth > 0 && canvasHeight > 0)
     val mask = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
     try {
