@@ -674,6 +674,16 @@ class ChatRepository(
             emptyMap()
         }
 
+    /** Stored model JSON, or "[]" when it is still encrypted and could not be decrypted. */
+    private fun ProviderEntity.safeModelsJson(decryptedModels: String?): String =
+        decryptedModels ?: if (modelsJson.startsWith("enc1:")) "[]" else modelsJson
+
+    /** Parses the stored models; a provider saved before model storage existed starts with the defaults. */
+    private fun ProviderEntity.modelsWithDefaults(json: String, providerType: ProviderType): List<AIModel> =
+        modelsFromJson(json).ifEmpty {
+            if (json == "[]") getDefaultModelsForType(providerType, id) else emptyList()
+        }
+
     private fun ProviderEntity.toModel(): Provider {
         val keyVault = com.ariai.app.util.KeyVault
         val decryptedKey = keyVault.decryptOrNull(apiKey)
@@ -689,7 +699,7 @@ class ChatRepository(
         val apiKeyNeedsReentry = parsedAuthType == ProviderAuthType.API_KEY && apiKey.startsWith("enc1:") && decryptedKey == null
         val providerConfigNeedsReentry = providerConfigNeedsReentry(decryptedHeaders, decryptedBody, decryptedModels)
         val providerType = providerTypeOrDefault()
-        val safeModelsJson = decryptedModels ?: if (modelsJson.startsWith("enc1:")) "[]" else modelsJson
+        val safeModelsJson = safeModelsJson(decryptedModels)
         return try {
             Provider(
                 id = id,
@@ -707,10 +717,7 @@ class ChatRepository(
                 oauthConfig = oauthConfig,
                 oauthStateJson = decryptedOAuthState,
                 oauthStateNeedsReentry = oauthStateNeedsReentry,
-                models = com.ariai.app.data.models.modelsFromJson(safeModelsJson).ifEmpty {
-                    // Providers saved before model storage existed start with the defaults.
-                    if (safeModelsJson == "[]") com.ariai.app.data.models.getDefaultModelsForType(providerType, id) else emptyList()
-                }
+                models = modelsWithDefaults(safeModelsJson, providerType)
             )
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) {
             com.ariai.app.util.AppLog.warn(e, "provider toModel")
