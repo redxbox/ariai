@@ -293,9 +293,7 @@ private fun LazyListScope.favoritesSection(
     if (!args.isAllModels || entries.isEmpty()) return
     item(key = "group:favorites") {
         PickerGroupHeader(
-            title = tx("Favorites"),
-            count = entries.size,
-            mark = PickerGroupMark.FAVORITES,
+            spec = PickerGroupHeaderSpec(tx("Favorites"), entries.size, PickerGroupMark.FAVORITES),
             expanded = true,
             onClick = {}
         )
@@ -319,9 +317,7 @@ private fun LazyListScope.recentSection(args: PickerListArgs, entries: List<Pick
     if (!showRecent || entries.isEmpty()) return
     item(key = "group:recent") {
         PickerGroupHeader(
-            title = tx("Recently used"),
-            count = entries.size,
-            mark = PickerGroupMark.RECENT,
+            spec = PickerGroupHeaderSpec(tx("Recently used"), entries.size, PickerGroupMark.RECENT),
             expanded = true,
             onClick = {}
         )
@@ -426,14 +422,16 @@ internal fun PickerModelGroupCard(
 
     Box(modifier = modifier) {
         PickerGroupHeader(
-            title = group.title,
-            count = group.entries.size,
-            mark = PickerGroupMark.BRAND(group.title),
+            spec = PickerGroupHeaderSpec(
+                title = group.title,
+                count = group.entries.size,
+                mark = PickerGroupMark.BRAND(group.title),
+                testTag = "model-picker-group-${group.key}"
+            ),
             expanded = isSearching || isPopupOpen,
             onClick = {
                 if (!isSearching) onOpenGroupPopupChange(if (isPopupOpen) null else group.key)
-            },
-            testTag = "model-picker-group-${group.key}"
+            }
         )
         val popupShape = RoundedCornerShape(16.dp)
         DropdownMenu(

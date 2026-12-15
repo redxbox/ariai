@@ -122,16 +122,24 @@ internal fun ServerStackGlyph(modifier: Modifier = Modifier, tint: Color) {
     }
 }
 
+/** Label, count, mark and optional test tag for one picker group header. */
+internal data class PickerGroupHeaderSpec(
+    val title: String,
+    val count: Int,
+    val mark: PickerGroupMark,
+    val testTag: String = ""
+)
+
 @Composable
 internal fun PickerGroupHeader(
-    title: String,
-    count: Int,
-    mark: PickerGroupMark,
+    spec: PickerGroupHeaderSpec,
     expanded: Boolean,
-    onClick: () -> Unit,
-    testTag: String = ""
+    onClick: () -> Unit
 ) {
-    val headerTag = testTag.ifBlank { "model-group-${title.lowercase().replace(' ', '-')}" }
+    val title = spec.title
+    val count = spec.count
+    val mark = spec.mark
+    val headerTag = spec.testTag.ifBlank { "model-group-${title.lowercase().replace(' ', '-')}" }
     val headerColor by animateColorAsState(
         targetValue = if (expanded) AriTint.copy(alpha = 0.68f) else AriTint.copy(alpha = 0.30f),
         animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
