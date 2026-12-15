@@ -1165,89 +1165,116 @@ private fun ChatMessageList(
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         items(count = state.messages.size, key = { i -> state.messages[i].id }) { i ->
-            val message = state.messages[i]
-            val isError = message.status == MessageStatus.ERROR
-            val canRetry = state.retryableAssistantMessages[i]
-            when (message.role) {
-                MessageRole.SYSTEM -> AppearIn(message.id) { CompressedNotice() }
-                MessageRole.USER -> AppearIn(message.id) {
-                    UserBubble(message.content, message.attachments, state.fontSize)
-                }
-                else -> AppearIn(message.id) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (i == state.messages.lastIndex && state.toolExecutionUpdates.isNotEmpty()) {
-                            ToolExecutionTimeline(state.toolExecutionUpdates)
-                        }
-                        if (state.showCompletedTiming && i == state.messages.lastIndex) {
-                            GenerationStatus(
-                                label = state.completedStatus,
-                                elapsedSeconds = state.completedGenerationSeconds ?: 0L,
-                                active = false
-                            )
-                        }
-                        val branchIds = branchNavigationIds(message.id, message.branchChildren)
-                        AssistantBlock(
-                            text = message.content,
-                            fontSize = state.fontSize,
-                            imagePath = message.imagePath,
-                            isError = isError,
-                            retryable = canRetry && !state.isStreaming && !state.isSending,
-                            onCopy = { actions.copyToClipboard(message.content) },
-                            onShare = { actions.shareText(message.content) },
-                            onEdit = { actions.onEditImage(message) },
-                            onSave = { message.imagePath?.let(actions.saveImage) },
-                            onBranch = { actions.onBranchMessage(message) },
-                            onRetry = { actions.onRegenerate(message) }
-                        )
-                        if (branchIds.size > 1) {
-                            BranchNavigator(
-                                messageId = message.id,
-                                branchMessageIds = branchIds,
-                                onNavigate = actions.onNavigateToBranch
-                            )
-                        }
-                    }
-                }
-            }
+            ChatMessageRow(index = i, state = state, actions = actions)
         }
-        if (state.hasStreamingText) {
-            item(key = "streaming") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (state.generationActive) {
-                        GenerationWorkCard(
-                            state.waitingStatus,
-                            state.elapsedGenerationSeconds,
-                            state.toolExecutionUpdates,
-                            stages = state.waitingStages
-                        )
-                    } else {
-                        ToolExecutionTimeline(state.toolExecutionUpdates)
-                    }
-                    AssistantBlock(
-                        text = state.currentStreamingContent,
-                        streaming = state.isStreaming,
-                        fontSize = state.fontSize
-                    )
-                }
-            }
-        } else if (state.showWaitingStatus) {
-            item(key = "waiting-status") {
-                GenerationWorkCard(
-                    state.waitingStatus,
-                    state.elapsedGenerationSeconds,
-                    state.toolExecutionUpdates,
-                    stages = state.waitingStages
-                )
-            }
-        } else if (
-            state.toolExecutionUpdates.isNotEmpty() &&
-            state.messages.lastOrNull()?.role != MessageRole.ASSISTANT
-        ) {
-            item(key = "tool-timeline") {
+        when (chatTailItem(state)) {
+            ChatTailItem.STREAMING -> item(key = "streaming") { StreamingMessageItem(state) }
+            ChatTailItem.WAITING -> item(key = "waiting-status") { WaitingStatusItem(state) }
+            ChatTailItem.TOOL_TIMELINE -> item(key = "tool-timeline") {
                 ToolExecutionTimeline(state.toolExecutionUpdates)
             }
+            ChatTailItem.NONE -> Unit
         }
     }
+}
+
+private enum class ChatTailItem { STREAMING, WAITING, TOOL_TIMELINE, NONE }
+
+/** Which trailing item the list shows: streaming text first, then waiting status, then a lone tool timeline. */
+private fun chatTailItem(state: ChatMessageListState): ChatTailItem = when {
+    state.hasStreamingText -> ChatTailItem.STREAMING
+    state.showWaitingStatus -> ChatTailItem.WAITING
+    state.toolExecutionUpdates.isNotEmpty() &&
+        state.messages.lastOrNull()?.role != MessageRole.ASSISTANT -> ChatTailItem.TOOL_TIMELINE
+    else -> ChatTailItem.NONE
+}
+
+@Composable
+private fun ChatMessageRow(index: Int, state: ChatMessageListState, actions: ChatMessageActions) {
+    val message = state.messages[index]
+    when (message.role) {
+        MessageRole.SYSTEM -> AppearIn(message.id) { CompressedNotice() }
+        MessageRole.USER -> AppearIn(message.id) {
+            UserBubble(message.content, message.attachments, state.fontSize)
+        }
+        else -> AppearIn(message.id) {
+            AssistantMessageColumn(index = index, message = message, state = state, actions = actions)
+        }
+    }
+}
+
+@Composable
+private fun AssistantMessageColumn(
+    index: Int,
+    message: ChatMessage,
+    state: ChatMessageListState,
+    actions: ChatMessageActions
+) {
+    val isLast = index == state.messages.lastIndex
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (isLast && state.toolExecutionUpdates.isNotEmpty()) {
+            ToolExecutionTimeline(state.toolExecutionUpdates)
+        }
+        if (state.showCompletedTiming && isLast) {
+            GenerationStatus(
+                label = state.completedStatus,
+                elapsedSeconds = state.completedGenerationSeconds ?: 0L,
+                active = false
+            )
+        }
+        val branchIds = branchNavigationIds(message.id, message.branchChildren)
+        AssistantBlock(
+            text = message.content,
+            fontSize = state.fontSize,
+            imagePath = message.imagePath,
+            isError = message.status == MessageStatus.ERROR,
+            retryable = state.retryableAssistantMessages[index] && !state.isStreaming && !state.isSending,
+            onCopy = { actions.copyToClipboard(message.content) },
+            onShare = { actions.shareText(message.content) },
+            onEdit = { actions.onEditImage(message) },
+            onSave = { message.imagePath?.let(actions.saveImage) },
+            onBranch = { actions.onBranchMessage(message) },
+            onRetry = { actions.onRegenerate(message) }
+        )
+        if (branchIds.size > 1) {
+            BranchNavigator(
+                messageId = message.id,
+                branchMessageIds = branchIds,
+                onNavigate = actions.onNavigateToBranch
+            )
+        }
+    }
+}
+
+@Composable
+private fun StreamingMessageItem(state: ChatMessageListState) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state.generationActive) {
+            GenerationWorkCard(
+                state.waitingStatus,
+                state.elapsedGenerationSeconds,
+                state.toolExecutionUpdates,
+                stages = state.waitingStages
+            )
+        } else {
+            ToolExecutionTimeline(state.toolExecutionUpdates)
+        }
+        AssistantBlock(
+            text = state.currentStreamingContent,
+            streaming = state.isStreaming,
+            fontSize = state.fontSize
+        )
+    }
+}
+
+@Composable
+private fun WaitingStatusItem(state: ChatMessageListState) {
+    GenerationWorkCard(
+        state.waitingStatus,
+        state.elapsedGenerationSeconds,
+        state.toolExecutionUpdates,
+        stages = state.waitingStages
+    )
 }
 
 /** Plain-text transcript of a chat, for sharing outside the app. */
