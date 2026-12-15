@@ -1251,10 +1251,12 @@ private fun StreamingMessageItem(state: ChatMessageListState) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (state.generationActive) {
             GenerationWorkCard(
-                state.waitingStatus,
-                state.elapsedGenerationSeconds,
-                state.toolExecutionUpdates,
-                stages = state.waitingStages
+                status = GenerationWorkStatus(
+                    label = state.waitingStatus,
+                    elapsedSeconds = state.elapsedGenerationSeconds,
+                    stages = state.waitingStages
+                ),
+                updates = state.toolExecutionUpdates
             )
         } else {
             ToolExecutionTimeline(state.toolExecutionUpdates)
@@ -1270,10 +1272,12 @@ private fun StreamingMessageItem(state: ChatMessageListState) {
 @Composable
 private fun WaitingStatusItem(state: ChatMessageListState) {
     GenerationWorkCard(
-        state.waitingStatus,
-        state.elapsedGenerationSeconds,
-        state.toolExecutionUpdates,
-        stages = state.waitingStages
+        status = GenerationWorkStatus(
+            label = state.waitingStatus,
+            elapsedSeconds = state.elapsedGenerationSeconds,
+            stages = state.waitingStages
+        ),
+        updates = state.toolExecutionUpdates
     )
 }
 

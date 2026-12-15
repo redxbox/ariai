@@ -137,16 +137,19 @@ internal enum class GenerationStageState { DONE, ACTIVE, PENDING }
 /** A real stage of the current reply, shown by default while waiting. */
 internal data class GenerationStage(val label: String, val state: GenerationStageState)
 
+/** Label, elapsed time and thinking stages shown in the generation work card header. */
+internal data class GenerationWorkStatus(
+    val label: String,
+    val elapsedSeconds: Long,
+    val stages: List<GenerationStage> = emptyList()
+)
+
 @Composable
 internal fun GenerationWorkCard(
-    label: String,
-    elapsedSeconds: Long,
+    status: GenerationWorkStatus,
     updates: List<ToolExecutionUpdate>,
-    modifier: Modifier = Modifier,
-    stages: List<GenerationStage> = emptyList()
+    modifier: Modifier = Modifier
 ) {
-    val steps = updates.takeLast(8)
-    val hiddenCount = updates.size - steps.size
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = AriCard,
@@ -160,75 +163,90 @@ internal fun GenerationWorkCard(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(9.dp)
-            ) {
-                AgentGlyph()
-                ShimmerStatusText(
-                    text = label,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("chat-generation-status-active")
-                )
-                if (elapsedSeconds > 0L) {
-                    Text(
-                        text = formatGenerationClock(elapsedSeconds),
-                        color = Muted,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        maxLines = 1,
-                        modifier = Modifier.testTag("chat-generation-elapsed")
-                    )
-                }
+            GenerationWorkHeader(status.label, status.elapsedSeconds)
+            if (status.stages.isNotEmpty()) {
+                GenerationThinkingLines(status.stages)
             }
-            if (stages.isNotEmpty()) {
-                GenerationThinkingLines(stages)
-            }
-            if (steps.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .testTag("chat-tool-timeline")
-                        .height(IntrinsicSize.Min)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .padding(start = 10.dp, end = 1.dp)
-                            .width(1.dp)
-                            .fillMaxHeight()
-                            .background(AriLine)
-                    )
-                    Column(
-                        modifier = Modifier
-                            .padding(start = 8.dp)
-                            .weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (hiddenCount > 0) {
-                            Text("+$hiddenCount", color = Muted.copy(alpha = 0.7f), fontSize = 10.sp)
-                        }
-                        steps.forEach { update -> GenerationWorkStep(update) }
-                    }
-                }
-            }
+            GenerationTimeline(updates)
         }
     }
 }
 
 @Composable
+private fun GenerationWorkHeader(label: String, elapsedSeconds: Long) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp)
+    ) {
+        AgentGlyph()
+        ShimmerStatusText(
+            text = label,
+            modifier = Modifier
+                .weight(1f)
+                .testTag("chat-generation-status-active")
+        )
+        if (elapsedSeconds > 0L) {
+            Text(
+                text = formatGenerationClock(elapsedSeconds),
+                color = Muted,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                modifier = Modifier.testTag("chat-generation-elapsed")
+            )
+        }
+    }
+}
+
+/** Last eight tool updates with a "+N" marker for older hidden ones. */
+@Composable
+private fun GenerationTimeline(updates: List<ToolExecutionUpdate>) {
+    val steps = updates.takeLast(8)
+    val hiddenCount = updates.size - steps.size
+    if (steps.isEmpty()) return
+    Row(
+        modifier = Modifier
+            .testTag("chat-tool-timeline")
+            .height(IntrinsicSize.Min)
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(start = 10.dp, end = 1.dp)
+                .width(1.dp)
+                .fillMaxHeight()
+                .background(AriLine)
+        )
+        Column(
+            modifier = Modifier
+                .padding(start = 8.dp)
+                .weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (hiddenCount > 0) {
+                Text("+$hiddenCount", color = Muted.copy(alpha = 0.7f), fontSize = 10.sp)
+            }
+            steps.forEach { update -> GenerationWorkStep(update) }
+        }
+    }
+}
+
+/** Step label with its phase, plus the duration for steps that took at least a second. */
+private fun generationStepStatusText(update: ToolExecutionUpdate, label: String): String = when (update.phase) {
+    ToolExecutionPhase.COMPLETED -> if (update.elapsedMs >= 1_000L) {
+        "$label · ${formatGenerationDuration(update.elapsedMs / 1_000L)}"
+    } else {
+        label
+    }
+    ToolExecutionPhase.FAILED -> "$label · ${tx("Failed")}"
+    ToolExecutionPhase.CANCELLED -> "$label · ${tx("Stopped")}"
+    ToolExecutionPhase.CALLING -> "$label · ${tx("Calling tool")}"
+    ToolExecutionPhase.RUNNING -> "$label · ${tx("Executing")}"
+}
+
+@Composable
 private fun GenerationWorkStep(update: ToolExecutionUpdate) {
     val label = tx(update.label)
-    val statusText = when (update.phase) {
-        ToolExecutionPhase.COMPLETED -> if (update.elapsedMs >= 1_000L) {
-            "$label · ${formatGenerationDuration(update.elapsedMs / 1_000L)}"
-        } else {
-            label
-        }
-        ToolExecutionPhase.FAILED -> "$label · ${tx("Failed")}"
-        ToolExecutionPhase.CANCELLED -> "$label · ${tx("Stopped")}"
-        ToolExecutionPhase.CALLING -> "$label · ${tx("Calling tool")}"
-        ToolExecutionPhase.RUNNING -> "$label · ${tx("Executing")}"
-    }
+    val statusText = generationStepStatusText(update, label)
     val active = update.phase.isActive
     Row(
         modifier = Modifier.testTag("chat-tool-execution-step"),
