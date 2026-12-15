@@ -209,25 +209,25 @@ internal fun ChatComposerBar(
                     modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ComposerActionButton(Icons.Default.Add, tx("Add to message"), active = false) {
+                    ComposerActionButton(ComposerActionSpec(Icons.Default.Add, tx("Add to message")), active = false) {
                         onShowAttachments()
                     }
                     Spacer(Modifier.width(4.dp))
                     ComposerActionButton(
-                        Icons.Default.Search,
-                        tx("Web search"),
-                        active = searchMode != SearchMode.OFF,
-                        stateful = true
+                        ComposerActionSpec(Icons.Default.Search, tx("Web search"), stateful = true),
+                        active = searchMode != SearchMode.OFF
                     ) {
                         onShowSearch()
                     }
                     Spacer(Modifier.width(4.dp))
                     ComposerActionButton(
-                        icon = if (listening) Icons.Default.Stop else Icons.Default.Mic,
-                        description = if (listening) tx("Stop listening") else tx("Voice input"),
-                        active = listening,
-                        stateful = true,
-                        activeStateDescription = tx("Listening…")
+                        ComposerActionSpec(
+                            icon = if (listening) Icons.Default.Stop else Icons.Default.Mic,
+                            description = if (listening) tx("Stop listening") else tx("Voice input"),
+                            stateful = true,
+                            activeStateDescription = tx("Listening…")
+                        ),
+                        active = listening
                     ) {
                         onToggleListening()
                     }

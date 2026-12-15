@@ -44,15 +44,24 @@ private val Accent: Color @Composable @ReadOnlyComposable get() = AriAccent
 private val Ink: Color @Composable @ReadOnlyComposable get() = AriInk
 private val Muted: Color @Composable @ReadOnlyComposable get() = AriMuted
 
+/** Icon, accessibility label, and optional on/off state wording for one composer action button. */
+internal data class ComposerActionSpec(
+    val icon: ImageVector,
+    val description: String,
+    val stateful: Boolean = false,
+    val activeStateDescription: String? = null
+)
+
 @Composable
 internal fun ComposerActionButton(
-    icon: ImageVector,
-    description: String,
+    spec: ComposerActionSpec,
     active: Boolean,
-    stateful: Boolean = false,
-    activeStateDescription: String? = null,
     onClick: () -> Unit
 ) {
+    val icon = spec.icon
+    val description = spec.description
+    val stateful = spec.stateful
+    val activeStateDescription = spec.activeStateDescription
     val backgroundColor by animateColorAsState(
         targetValue = if (active) AriAccentSoft else Color.Transparent,
         animationSpec = tween(180, easing = FastOutSlowInEasing),
