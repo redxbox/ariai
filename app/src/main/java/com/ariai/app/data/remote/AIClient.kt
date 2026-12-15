@@ -920,7 +920,7 @@ class AIClient(
             return flow { emit(responsesNonStreaming(provider, messages, modelId, systemPrompt, temperature, topP, reasoning)) }
         }
         return callbackFlow {
-            val body = buildResponsesBody(provider, messages, modelId, systemPrompt, temperature, topP, reasoning, stream = true)
+            val body = buildResponsesBody(provider, messages, ResponsesRequestOptions(modelId, systemPrompt, temperature, topP, reasoning, stream = true))
             val request = Request.Builder()
                 .url(buildChatUrl(provider, modelId))
                 .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -1000,7 +1000,7 @@ class AIClient(
         topP: Float,
         reasoning: ReasoningLevel
     ): String {
-        val body = buildResponsesBody(provider, messages, modelId, systemPrompt, temperature, topP, reasoning, stream = false)
+        val body = buildResponsesBody(provider, messages, ResponsesRequestOptions(modelId, systemPrompt, temperature, topP, reasoning, stream = false))
         val request = Request.Builder()
             .url(buildChatUrl(provider, modelId))
             .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))

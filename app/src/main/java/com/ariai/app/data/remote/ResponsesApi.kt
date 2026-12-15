@@ -16,23 +16,28 @@ internal fun isResponsesMode(provider: Provider, modelId: String): Boolean =
     (provider.type == ProviderType.OPENAI || provider.type == ProviderType.OPENAI_COMPATIBLE) &&
         provider.models.firstOrNull { it.id == modelId }?.useResponseApi == true
 
+/** Per-request settings for one Response API call. */
+internal data class ResponsesRequestOptions(
+    val modelId: String,
+    val systemPrompt: String?,
+    val temperature: Float,
+    val topP: Float,
+    val reasoning: ReasoningLevel,
+    val stream: Boolean
+)
+
 internal fun buildResponsesBody(
     provider: Provider,
     messages: List<ChatMessage>,
-    modelId: String,
-    systemPrompt: String?,
-    temperature: Float,
-    topP: Float,
-    reasoning: ReasoningLevel,
-    stream: Boolean
+    options: ResponsesRequestOptions
 ): JSONObject {
     val body = JSONObject()
-        .put("model", modelId)
+        .put("model", options.modelId)
         .put("input", responsesInput(messages))
-        .put("stream", stream)
+        .put("stream", options.stream)
         .put("store", false)
-    if (!systemPrompt.isNullOrBlank()) body.put("instructions", systemPrompt)
-    applySamplingOrReasoning(body, provider, modelId, temperature, topP, reasoning)
+    if (!options.systemPrompt.isNullOrBlank()) body.put("instructions", options.systemPrompt)
+    applySamplingOrReasoning(body, provider, options)
     return body
 }
 
@@ -71,21 +76,14 @@ private fun userContentParts(message: ChatMessage): JSONArray {
 }
 
 /** Reasoning models reject sampling settings, so temperature and top_p are sent only without an effort level. */
-private fun applySamplingOrReasoning(
-    body: JSONObject,
-    provider: Provider,
-    modelId: String,
-    temperature: Float,
-    topP: Float,
-    reasoning: ReasoningLevel
-) {
-    val supportsReasoning = provider.models.firstOrNull { it.id == modelId }?.supportsReasoning != false
-    val effort = if (supportsReasoning) reasoning.effort else null
+private fun applySamplingOrReasoning(body: JSONObject, provider: Provider, options: ResponsesRequestOptions) {
+    val supportsReasoning = provider.models.firstOrNull { it.id == options.modelId }?.supportsReasoning != false
+    val effort = if (supportsReasoning) options.reasoning.effort else null
     if (effort != null) {
         body.put("reasoning", JSONObject().put("effort", effort))
     } else {
-        body.put("temperature", temperature.coerceIn(0f, 2f).toDouble())
-        body.put("top_p", topP.coerceIn(0f, 1f).toDouble())
+        body.put("temperature", options.temperature.coerceIn(0f, 2f).toDouble())
+        body.put("top_p", options.topP.coerceIn(0f, 1f).toDouble())
     }
 }
 
