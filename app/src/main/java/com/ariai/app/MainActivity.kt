@@ -146,6 +146,14 @@ private fun AboutDialog(onDismiss: () -> Unit) {
     )
 }
 
+/** Leaves a protected settings screen after the user cancels the biometric prompt. */
+private fun leaveProtectedSettings(navController: androidx.navigation.NavHostController) {
+    navController.popBackStack()
+    if (isProtectedSettingsDestination(navController.currentBackStackEntry?.destination?.route)) {
+        navController.popBackStack()
+    }
+}
+
 /** True when the device can authenticate with the sensitive-settings authenticator types. */
 private fun canAuthenticateSensitiveSettings(activity: FragmentActivity): Boolean =
     androidx.biometric.BiometricManager.from(activity).canAuthenticate(biometricAuthenticatorTypes()) ==
@@ -792,12 +800,7 @@ fun AppRoot(viewModel: AppViewModel) {
                 biometricAuthError = null
                 biometricAuthAttempt++
             },
-            onCancel = {
-                navController.popBackStack()
-                if (isProtectedSettingsDestination(navController.currentBackStackEntry?.destination?.route)) {
-                    navController.popBackStack()
-                }
-            }
+            onCancel = { leaveProtectedSettings(navController) }
         )
     }
 }
