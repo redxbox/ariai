@@ -104,6 +104,28 @@ class MainActivity : FragmentActivity() {
     }
 }
 
+/** Up to six recently used assistant models, most recent first, for the picker's recent group. */
+private fun recentModelKeysOf(messageStats: List<com.ariai.app.data.local.MessageStatRow>): List<String> =
+    messageStats.asSequence()
+        .filter { it.role == "assistant" && !it.modelId.isNullOrBlank() }
+        .sortedByDescending { it.timestamp }
+        .map { com.ariai.app.data.models.favoriteKey(it.providerId.orEmpty(), it.modelId!!) }
+        .distinct()
+        .take(6)
+        .toList()
+
+/** How many chats use each (provider, model) pair, counting per-chat overrides before the chat's own settings. */
+private fun modelUsageCountsOf(
+    chats: List<com.ariai.app.data.models.Chat>,
+    modelOverrides: Map<String, Pair<String, String>>
+): Map<Pair<String, String>, Int> =
+    chats.mapNotNull { savedChat ->
+        val override = modelOverrides[savedChat.id]
+        val providerId = override?.first ?: savedChat.providerId
+        val modelId = override?.second ?: savedChat.modelId
+        if (providerId != null && modelId != null) providerId to modelId else null
+    }.groupingBy { it }.eachCount()
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppRoot(viewModel: AppViewModel) {
@@ -173,15 +195,7 @@ fun AppRoot(viewModel: AppViewModel) {
     val isStreaming by viewModel.isStreaming.collectAsStateWithLifecycle()
     val messageStats by viewModel.messageStats.collectAsStateWithLifecycle()
     // Most recent assistant models first; NewChatScreen shows them as a picker group.
-    val recentModelKeys = remember(messageStats) {
-        messageStats.asSequence()
-            .filter { it.role == "assistant" && !it.modelId.isNullOrBlank() }
-            .sortedByDescending { it.timestamp }
-            .map { com.ariai.app.data.models.favoriteKey(it.providerId.orEmpty(), it.modelId!!) }
-            .distinct()
-            .take(6)
-            .toList()
-    }
+    val recentModelKeys = remember(messageStats) { recentModelKeysOf(messageStats) }
     val isSending by viewModel.isSending.collectAsStateWithLifecycle()
     val streamingContent by viewModel.streamingContent.collectAsStateWithLifecycle()
     val toolExecutionUpdates by viewModel.toolExecutionUpdates.collectAsStateWithLifecycle()
@@ -258,14 +272,7 @@ fun AppRoot(viewModel: AppViewModel) {
     }
 
     val needsBiometricGate = biometricLockEnabled && isProtectedSettingsRoute && !protectedSettingsAuthenticated
-    val modelUsageCounts = remember(chats, modelOverrides) {
-        chats.mapNotNull { savedChat ->
-            val override = modelOverrides[savedChat.id]
-            val providerId = override?.first ?: savedChat.providerId
-            val modelId = override?.second ?: savedChat.modelId
-            if (providerId != null && modelId != null) providerId to modelId else null
-        }.groupingBy { it }.eachCount()
-    }
+    val modelUsageCounts = remember(chats, modelOverrides) { modelUsageCountsOf(chats, modelOverrides) }
     val defaultModelName = providers.firstOrNull { it.id == defaultProviderId }?.let { p ->
         p.models.firstOrNull { it.id == defaultModelId }?.let { "${it.displayName} · ${p.name}" }
     } ?: tx("Not chosen")
