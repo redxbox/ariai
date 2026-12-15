@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -38,6 +39,7 @@ import com.ariai.app.data.remote.PublicUrlFetcher
 import com.ariai.app.ui.theme.*
 import com.ariai.app.util.tx
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -76,19 +78,24 @@ private fun FullImageDialog(bitmap: ImageBitmap, onDismiss: () -> Unit) {
     }
 }
 
+/** Mutable state for the image edit dialog. A new draft is created for each source message. */
+private class ImageEditDraft {
+    var text by mutableStateOf("")
+    var strokes by mutableStateOf<List<List<Offset>>>(emptyList())
+    var activeStroke by mutableStateOf<List<Offset>>(emptyList())
+    var canvasSize by mutableStateOf(IntSize.Zero)
+    var brushWidthDp by mutableStateOf(24f)
+    var preparingMask by mutableStateOf(false)
+    var maskError by mutableStateOf<String?>(null)
+}
+
 @Composable
 internal fun EditImageDialog(
     source: ChatMessage,
     onDismiss: () -> Unit,
     onConfirm: (String, File?) -> Unit
 ) {
-    var text by remember(source.id) { mutableStateOf("") }
-    var strokes by remember(source.id) { mutableStateOf<List<List<Offset>>>(emptyList()) }
-    var activeStroke by remember(source.id) { mutableStateOf<List<Offset>>(emptyList()) }
-    var canvasSize by remember(source.id) { mutableStateOf(IntSize.Zero) }
-    var brushWidthDp by remember(source.id) { mutableStateOf(24f) }
-    var preparingMask by remember(source.id) { mutableStateOf(false) }
-    var maskError by remember(source.id) { mutableStateOf<String?>(null) }
+    val draft = remember(source.id) { ImageEditDraft() }
     val density = LocalDensity.current.density
     val scope = rememberCoroutineScope()
     val sourceBitmap by produceState<Bitmap?>(initialValue = null, key1 = source.imagePath) {
@@ -100,7 +107,7 @@ internal fun EditImageDialog(
     }
     val dialogShape = paperPopupShape(26.dp)
     AlertDialog(
-        onDismissRequest = { if (!preparingMask) onDismiss() },
+        onDismissRequest = { if (!draft.preparingMask) onDismiss() },
         modifier = paperPopupModifier(dialogShape),
         shape = dialogShape,
         containerColor = AriCard,
@@ -111,136 +118,161 @@ internal fun EditImageDialog(
                 verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
                 if (preview != null) {
-                    val aspectRatio = preview.width.toFloat() / preview.height.toFloat()
-                    BoxWithConstraints(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        val maxCanvasHeight = 250.dp
-                        val displayWidth = minOf(maxWidth, maxCanvasHeight * aspectRatio)
-                        val displayHeight = displayWidth / aspectRatio
-                        Canvas(
-                            modifier = Modifier.width(displayWidth).height(displayHeight)
-                                .clip(RoundedCornerShape(16.dp))
-                                .onSizeChanged { canvasSize = it }
-                                .pointerInput(preview) {
-                                    detectDragGestures(
-                                        onDragStart = { point -> activeStroke = listOf(point) },
-                                        onDrag = { change, _ ->
-                                            change.consume()
-                                            activeStroke = activeStroke + change.position
-                                        },
-                                        onDragEnd = {
-                                            if (activeStroke.isNotEmpty()) strokes = strokes + listOf(activeStroke)
-                                            activeStroke = emptyList()
-                                        },
-                                        onDragCancel = {
-                                            if (activeStroke.isNotEmpty()) strokes = strokes + listOf(activeStroke)
-                                            activeStroke = emptyList()
-                                        }
-                                    )
-                                }
-                        ) {
-                            drawImage(
-                                preview,
-                                dstOffset = IntOffset.Zero,
-                                dstSize = IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1))
-                            )
-                            val overlayColor = Color(0xAA0E1215)
-                            val widthPx = with(density) { brushWidthDp.dp.toPx() }
-                            (strokes + listOf(activeStroke)).filter { it.isNotEmpty() }.forEach { points ->
-                                if (points.size == 1) {
-                                    drawCircle(overlayColor, radius = widthPx / 2f, center = points.first())
-                                } else {
-                                    val path = Path().apply {
-                                        moveTo(points.first().x, points.first().y)
-                                        points.drop(1).forEach { lineTo(it.x, it.y) }
-                                    }
-                                    drawPath(
-                                        path,
-                                        color = overlayColor,
-                                        style = Stroke(width = widthPx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    Text(
-                        tx("Paint the area you want to replace. Leave the canvas blank to edit the full image."),
-                        color = AriMuted,
-                        fontSize = 12.sp
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text(tx("Brush size"), color = AriInk, fontSize = 12.sp)
-                        TextButton(onClick = { strokes = emptyList(); activeStroke = emptyList(); maskError = null }) {
-                            Text(tx("Clear mask"), color = AriAccent)
-                        }
-                    }
-                    Slider(
-                        value = brushWidthDp,
-                        onValueChange = { brushWidthDp = it },
-                        valueRange = 8f..48f,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    EditImagePreview(preview = preview, draft = draft)
                 } else {
                     Text(tx("Image preview unavailable. You can still edit it with a prompt."), color = AriMuted, fontSize = 12.sp)
                 }
                 OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it.take(2_000) },
+                    value = draft.text,
+                    onValueChange = { draft.text = it.take(2_000) },
                     placeholder = { Text(tx("What should change?")) },
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth()
                 )
-                maskError?.let { Text(it, color = Color(0xFFB3261E), fontSize = 12.sp) }
+                draft.maskError?.let { Text(it, color = Color(0xFFB3261E), fontSize = 12.sp) }
             }
         },
         confirmButton = {
             TextButton(
-                enabled = text.isNotBlank() && !preparingMask,
+                enabled = draft.text.isNotBlank() && !draft.preparingMask,
                 onClick = {
-                    if (text.isBlank() || preparingMask) return@TextButton
-                    preparingMask = true
-                    maskError = null
-                    val submittedText = text.trim()
-                    val submittedStrokes = strokes + listOf(activeStroke).filter { it.isNotEmpty() }
-                    val submittedBitmap = sourceBitmap
-                    val submittedCanvasSize = canvasSize
-                    val submittedBrushWidth = brushWidthDp
-                    val submittedDensity = density
-                    scope.launch {
-                        var generatedMask: File? = null
-                        try {
-                            val mask = withContext(Dispatchers.IO) {
-                                if (submittedBitmap != null && submittedStrokes.isNotEmpty() && submittedCanvasSize.width > 0 && submittedCanvasSize.height > 0) {
-                                    createImageEditMaskFile(
-                                        bitmap = submittedBitmap,
-                                        strokes = submittedStrokes,
-                                        canvasWidth = submittedCanvasSize.width,
-                                        canvasHeight = submittedCanvasSize.height,
-                                        brushWidthDp = submittedBrushWidth,
-                                        density = submittedDensity
-                                    ).also { generatedMask = it }
-                                } else null
-                            }
-                            preparingMask = false
-                            onConfirm(submittedText, mask)
-                            generatedMask = null // Ownership has moved to the view model.
-                        } catch (cancelled: CancellationException) {
-                            generatedMask?.let { com.ariai.app.data.local.ImageStore.deleteTemp(it) }
-                            preparingMask = false
-                            throw cancelled
-                        } catch (e: Exception) {
-                            com.ariai.app.util.AppLog.warn(e, "ChatMediaComponents.kt")
-                            generatedMask?.let { com.ariai.app.data.local.ImageStore.deleteTemp(it) }
-                            preparingMask = false
-                            maskError = tx("Could not prepare the image mask.")
-                        }
-                    }
+                    if (draft.text.isBlank() || draft.preparingMask) return@TextButton
+                    scope.launchMaskSubmit(draft, sourceBitmap, density, onConfirm)
                 }
-            ) { Text(if (preparingMask) tx("Preparing…") else tx("Send")) }
+            ) { Text(if (draft.preparingMask) tx("Preparing…") else tx("Send")) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !preparingMask) { Text(tx("Cancel")) }
+            TextButton(onClick = onDismiss, enabled = !draft.preparingMask) { Text(tx("Cancel")) }
         }
     )
+}
+
+/** Image preview with the brush canvas, instruction text, brush-size slider, and clear-mask button. */
+@Composable
+private fun EditImagePreview(preview: ImageBitmap, draft: ImageEditDraft) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        val aspectRatio = preview.width.toFloat() / preview.height.toFloat()
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val maxCanvasHeight = 250.dp
+            val displayWidth = minOf(maxWidth, maxCanvasHeight * aspectRatio)
+            val displayHeight = displayWidth / aspectRatio
+            Canvas(
+                modifier = Modifier.width(displayWidth).height(displayHeight)
+                    .clip(RoundedCornerShape(16.dp))
+                    .onSizeChanged { draft.canvasSize = it }
+                    .pointerInput(preview) {
+                        detectDragGestures(
+                            onDragStart = { point -> draft.activeStroke = listOf(point) },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                draft.activeStroke = draft.activeStroke + change.position
+                            },
+                            onDragEnd = {
+                                if (draft.activeStroke.isNotEmpty()) draft.strokes = draft.strokes + listOf(draft.activeStroke)
+                                draft.activeStroke = emptyList()
+                            },
+                            onDragCancel = {
+                                if (draft.activeStroke.isNotEmpty()) draft.strokes = draft.strokes + listOf(draft.activeStroke)
+                                draft.activeStroke = emptyList()
+                            }
+                        )
+                    }
+            ) {
+                drawMaskPreview(
+                    preview = preview,
+                    strokes = (draft.strokes + listOf(draft.activeStroke)).filter { it.isNotEmpty() },
+                    brushWidthDp = draft.brushWidthDp
+                )
+            }
+        }
+        Text(
+            tx("Paint the area you want to replace. Leave the canvas blank to edit the full image."),
+            color = AriMuted,
+            fontSize = 12.sp
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+            Text(tx("Brush size"), color = AriInk, fontSize = 12.sp)
+            TextButton(onClick = { draft.strokes = emptyList(); draft.activeStroke = emptyList(); draft.maskError = null }) {
+                Text(tx("Clear mask"), color = AriAccent)
+            }
+        }
+        Slider(
+            value = draft.brushWidthDp,
+            onValueChange = { draft.brushWidthDp = it },
+            valueRange = 8f..48f,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+/** Draws the preview image, then the brush strokes over it in translucent dark. */
+private fun DrawScope.drawMaskPreview(preview: ImageBitmap, strokes: List<List<Offset>>, brushWidthDp: Float) {
+    drawImage(
+        preview,
+        dstOffset = IntOffset.Zero,
+        dstSize = IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1))
+    )
+    val overlayColor = Color(0xAA0E1215)
+    val widthPx = brushWidthDp.dp.toPx()
+    strokes.forEach { points ->
+        if (points.size == 1) {
+            drawCircle(overlayColor, radius = widthPx / 2f, center = points.first())
+        } else {
+            val path = Path().apply {
+                moveTo(points.first().x, points.first().y)
+                points.drop(1).forEach { lineTo(it.x, it.y) }
+            }
+            drawPath(
+                path,
+                color = overlayColor,
+                style = Stroke(width = widthPx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+    }
+}
+
+/** Starts preparing the mask off the main thread, then hands the trimmed text and mask file to [onConfirm]. */
+private fun CoroutineScope.launchMaskSubmit(
+    draft: ImageEditDraft,
+    submittedBitmap: Bitmap?,
+    density: Float,
+    onConfirm: (String, File?) -> Unit
+) {
+    draft.preparingMask = true
+    draft.maskError = null
+    val submittedText = draft.text.trim()
+    val submittedStrokes = draft.strokes + listOf(draft.activeStroke).filter { it.isNotEmpty() }
+    val submittedCanvasSize = draft.canvasSize
+    val submittedBrushWidth = draft.brushWidthDp
+    launch {
+        var generatedMask: File? = null
+        try {
+            val mask = withContext(Dispatchers.IO) {
+                if (submittedBitmap != null && submittedStrokes.isNotEmpty() && submittedCanvasSize.width > 0 && submittedCanvasSize.height > 0) {
+                    createImageEditMaskFile(
+                        bitmap = submittedBitmap,
+                        strokes = submittedStrokes,
+                        canvasWidth = submittedCanvasSize.width,
+                        canvasHeight = submittedCanvasSize.height,
+                        brushWidthDp = submittedBrushWidth,
+                        density = density
+                    ).also { generatedMask = it }
+                } else null
+            }
+            draft.preparingMask = false
+            onConfirm(submittedText, mask)
+            generatedMask = null // Ownership has moved to the view model.
+        } catch (cancelled: CancellationException) {
+            generatedMask?.let { com.ariai.app.data.local.ImageStore.deleteTemp(it) }
+            draft.preparingMask = false
+            throw cancelled
+        } catch (e: Exception) {
+            com.ariai.app.util.AppLog.warn(e, "ChatMediaComponents.kt")
+            generatedMask?.let { com.ariai.app.data.local.ImageStore.deleteTemp(it) }
+            draft.preparingMask = false
+            draft.maskError = tx("Could not prepare the image mask.")
+        }
+    }
 }
 
 private fun createImageEditMaskFile(
