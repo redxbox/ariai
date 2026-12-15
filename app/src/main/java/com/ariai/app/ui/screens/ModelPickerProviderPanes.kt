@@ -55,15 +55,25 @@ import com.ariai.app.util.tx
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+/** Provider filter inputs shared by the wide provider dock and the compact provider rail. */
+internal class ProviderFilterState(
+    val providers: List<Provider>,
+    val selectedProviderId: String?,
+    val totalModelCount: Int,
+    val onSelectProvider: (String?) -> Unit,
+    val onManageProviders: () -> Unit
+)
+
 @Composable
 internal fun ProviderPickerPane(
-    providers: List<Provider>,
-    selectedProviderId: String?,
-    totalModelCount: Int,
-    onSelectProvider: (String?) -> Unit,
-    onManageProviders: () -> Unit,
+    state: ProviderFilterState,
     modifier: Modifier = Modifier
 ) {
+    val providers = state.providers
+    val selectedProviderId = state.selectedProviderId
+    val totalModelCount = state.totalModelCount
+    val onSelectProvider = state.onSelectProvider
+    val onManageProviders = state.onManageProviders
     PickerPanelSurface(
         modifier = modifier.testTag("model-picker-provider-dock")
     ) {
@@ -105,13 +115,14 @@ internal fun ProviderPickerPane(
 
 @Composable
 internal fun CompactProviderRail(
-    providers: List<Provider>,
-    selectedProviderId: String?,
-    totalModelCount: Int,
-    onSelectProvider: (String?) -> Unit,
-    onManageProviders: () -> Unit,
+    state: ProviderFilterState,
     modifier: Modifier = Modifier
 ) {
+    val providers = state.providers
+    val selectedProviderId = state.selectedProviderId
+    val totalModelCount = state.totalModelCount
+    val onSelectProvider = state.onSelectProvider
+    val onManageProviders = state.onManageProviders
     PickerPanelSurface(
         modifier = modifier.heightIn(min = 52.dp).testTag("model-picker-provider-dock"),
         shape = RoundedCornerShape(18.dp)

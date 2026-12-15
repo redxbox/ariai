@@ -203,15 +203,17 @@ internal fun ModelPickerWorkspace(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             ProviderPickerPane(
-                                providers = enabledProviders,
-                                selectedProviderId = providerFilter,
-                                totalModelCount = totalModelCount,
-                                onSelectProvider = { providerId ->
-                                    requestedProviderFilter = providerId
-                                    query = ""
-                                    openGroupPopupKey = null
-                                },
-                                onManageProviders = { onDismiss(); onManageProviders() },
+                                state = ProviderFilterState(
+                                    providers = enabledProviders,
+                                    selectedProviderId = providerFilter,
+                                    totalModelCount = totalModelCount,
+                                    onSelectProvider = { providerId ->
+                                        requestedProviderFilter = providerId
+                                        query = ""
+                                        openGroupPopupKey = null
+                                    },
+                                    onManageProviders = { onDismiss(); onManageProviders() }
+                                ),
                                 modifier = Modifier.weight(0.51f).height(wideProviderHeight)
                                     .offset(y = -providerPanelOffset)
                             )
@@ -254,15 +256,17 @@ internal fun ModelPickerWorkspace(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             CompactProviderRail(
-                                providers = enabledProviders,
-                                selectedProviderId = providerFilter,
-                                totalModelCount = totalModelCount,
-                                onSelectProvider = { providerId ->
-                                    requestedProviderFilter = providerId
-                                    query = ""
-                                    openGroupPopupKey = null
-                                },
-                                onManageProviders = { onDismiss(); onManageProviders() },
+                                state = ProviderFilterState(
+                                    providers = enabledProviders,
+                                    selectedProviderId = providerFilter,
+                                    totalModelCount = totalModelCount,
+                                    onSelectProvider = { providerId ->
+                                        requestedProviderFilter = providerId
+                                        query = ""
+                                        openGroupPopupKey = null
+                                    },
+                                    onManageProviders = { onDismiss(); onManageProviders() }
+                                ),
                                 modifier = Modifier.fillMaxWidth()
                             )
                             ModelDetailsPane(
