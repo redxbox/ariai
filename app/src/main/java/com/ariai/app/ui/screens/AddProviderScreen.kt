@@ -297,9 +297,11 @@ fun AddProviderScreen(
     ClearFocusOnScroll(modelListState)
     if (showConnectionDialog) {
         ProviderConnectionDialog(
-            providerName = name.trim().ifBlank { tx("New provider") },
-            checking = checkingConnection,
-            result = connectionResult,
+            state = ConnectionDialogState(
+                providerName = name.trim().ifBlank { tx("New provider") },
+                checking = checkingConnection,
+                result = connectionResult
+            ),
             onRetry = { runConnectionCheck() },
             onDismiss = { showConnectionDialog = false }
         )
@@ -364,9 +366,11 @@ fun AddProviderScreen(
             // bottom dock as soon as the user dismisses the IME.
             if (!isImeVisible) {
                 ProviderActionBar(
-                    fetching = fetching,
-                    checkingConnection = checkingConnection,
-                    canSave = canSave && !fetching,
+                    state = ProviderActionState(
+                        fetching = fetching,
+                        checkingConnection = checkingConnection,
+                        canSave = canSave && !fetching
+                    ),
                     onSave = { saveProviderDraft() },
                     onCheckConnection = { if (!checkingConnection && !fetching) runConnectionCheck() }
                 )

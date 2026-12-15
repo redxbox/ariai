@@ -28,14 +28,22 @@ import com.ariai.app.data.remote.ProbeStep
 import com.ariai.app.ui.theme.*
 import com.ariai.app.util.tx
 
+/** Busy and validity flags that decide which provider action buttons are enabled. */
+internal data class ProviderActionState(
+    val fetching: Boolean,
+    val checkingConnection: Boolean,
+    val canSave: Boolean
+)
+
 @Composable
 internal fun ProviderActionBar(
-    fetching: Boolean,
-    checkingConnection: Boolean,
-    canSave: Boolean,
+    state: ProviderActionState,
     onSave: () -> Unit,
     onCheckConnection: () -> Unit
 ) {
+    val fetching = state.fetching
+    val checkingConnection = state.checkingConnection
+    val canSave = state.canSave
     val saveEnabled = canSave && !fetching
     val testEnabled = !checkingConnection && !fetching
     val graphite = Color(0xFF3F4549)
@@ -129,14 +137,22 @@ internal fun ProviderActionBar(
     }
 }
 
+/** Text and progress shown in the provider connection dialog. */
+internal data class ConnectionDialogState(
+    val providerName: String,
+    val checking: Boolean,
+    val result: ConnectionResult?
+)
+
 @Composable
 internal fun ProviderConnectionDialog(
-    providerName: String,
-    checking: Boolean,
-    result: ConnectionResult?,
+    state: ConnectionDialogState,
     onRetry: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val providerName = state.providerName
+    val checking = state.checking
+    val result = state.result
     val dialogShape = paperPopupShape(29.dp)
     Dialog(
         onDismissRequest = onDismiss,
