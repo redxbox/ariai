@@ -174,6 +174,22 @@ private fun ProtectedSettingsLifecycleEffect(
     }
 }
 
+/** Copies the crash report to the clipboard and reports the outcome in the snackbar. */
+private fun copyCrashReportToClipboard(
+    context: Context,
+    report: String,
+    snackbarHostState: SnackbarHostState,
+    scope: kotlinx.coroutines.CoroutineScope
+) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    if (clipboard == null) {
+        scope.launch { snackbarHostState.showSnackbar(tx("Could not access the clipboard.")) }
+        return
+    }
+    clipboard.setPrimaryClip(ClipData.newPlainText(tx("Crash report"), report))
+    scope.launch { snackbarHostState.showSnackbar(tx("Crash report copied to clipboard.")) }
+}
+
 /** Leaves a protected settings screen after the user cancels the biometric prompt. */
 private fun leaveProtectedSettings(navController: androidx.navigation.NavHostController) {
     navController.popBackStack()
@@ -243,13 +259,7 @@ fun AppRoot(viewModel: AppViewModel) {
 
     fun copyCrashReport() {
         val report = crashReport ?: return
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        if (clipboard == null) {
-            scope.launch { snackbarHostState.showSnackbar(tx("Could not access the clipboard.")) }
-            return
-        }
-        clipboard.setPrimaryClip(ClipData.newPlainText(tx("Crash report"), report))
-        scope.launch { snackbarHostState.showSnackbar(tx("Crash report copied to clipboard.")) }
+        copyCrashReportToClipboard(context, report, snackbarHostState, scope)
     }
 
     fun deleteCrashReport() {
