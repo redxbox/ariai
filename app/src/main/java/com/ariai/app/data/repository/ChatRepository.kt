@@ -254,56 +254,68 @@ class ChatRepository(
     suspend fun saveMessage(message: ChatMessage): Boolean {
         val createdFiles = mutableListOf<java.io.File>()
         return try {
-            val stored = withContext(Dispatchers.IO) {
-                message.copy(attachments = message.attachments.map { attachment ->
-                    attachment.persisted { createdFiles += it }
-                })
-            }
+            val stored = persistAttachments(message, createdFiles)
             db.withTransaction {
-                val chat = db.chatDao().getChatById(message.chatId) ?: run {
-                    if (message.role != MessageRole.USER) {
-                        throw IllegalStateException(
-                            "Cannot save ${message.role} message because chat row ${message.chatId} does not exist"
-                        )
-                    }
-                    // A first user send must not be lost just because the screen's chat row was
-                    // not present when this transaction began. Recreate only for user messages,
-                    // so a late assistant error cannot resurrect a chat that was intentionally deleted.
-                    // IGNORE avoids overwriting a row inserted concurrently by createNewChat.
-                    db.chatDao().insertChatIfAbsent(
-                        ChatEntity(
-                            id = message.chatId,
-                            title = "New Chat",
-                            createdAt = message.timestamp,
-                            updatedAt = message.timestamp,
-                            providerId = message.providerId,
-                            modelId = message.modelId,
-                            agentId = null,
-                            systemPrompt = null,
-                            isPinned = false,
-                            isArchived = false,
-                            memoryEnabled = false
-                        )
-                    )
-                    com.ariai.app.util.AppLog.warn(
-                        IllegalStateException("Recovered missing chat row for chatId=${message.chatId}"),
-                        "saveMessage"
-                    )
-                    db.chatDao().getChatById(message.chatId)
-                        ?: throw IllegalStateException("Could not recreate chat row for chatId=${message.chatId}")
-                }
+                val chat = db.chatDao().getChatById(message.chatId) ?: recoverMissingChat(message)
                 db.messageDao().insertMessage(stored.toEntity())
                 db.chatDao().insertChat(chat.copy(updatedAt = System.currentTimeMillis()))
             }
             true
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) {
-            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
-                createdFiles.forEach { it.delete() }
-            }
+            deleteCreatedFiles(createdFiles)
             if (e is kotlinx.coroutines.CancellationException) throw e
             com.ariai.app.util.AppLog.warn(e, "saveMessage")
             false
         }
+    }
+
+    /** Copies every attachment into permanent storage, recording each new file so a failed save can remove it. */
+    private suspend fun persistAttachments(message: ChatMessage, createdFiles: MutableList<java.io.File>): ChatMessage =
+        withContext(Dispatchers.IO) {
+            message.copy(attachments = message.attachments.map { attachment ->
+                attachment.persisted { createdFiles += it }
+            })
+        }
+
+    private suspend fun deleteCreatedFiles(createdFiles: List<java.io.File>) {
+        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+            createdFiles.forEach { it.delete() }
+        }
+    }
+
+    /**
+     * Recreates the chat row for a message whose chat is missing. Only user messages recover, so a late
+     * assistant error cannot resurrect a deleted chat. IGNORE avoids overwriting a row inserted concurrently.
+     */
+    private suspend fun recoverMissingChat(message: ChatMessage): ChatEntity {
+        if (message.role != MessageRole.USER) {
+            throw IllegalStateException(
+                "Cannot save ${message.role} message because chat row ${message.chatId} does not exist"
+            )
+        }
+        // A first user send must not be lost just because the screen's chat row was
+        // not present when this transaction began.
+        db.chatDao().insertChatIfAbsent(
+            ChatEntity(
+                id = message.chatId,
+                title = "New Chat",
+                createdAt = message.timestamp,
+                updatedAt = message.timestamp,
+                providerId = message.providerId,
+                modelId = message.modelId,
+                agentId = null,
+                systemPrompt = null,
+                isPinned = false,
+                isArchived = false,
+                memoryEnabled = false
+            )
+        )
+        com.ariai.app.util.AppLog.warn(
+            IllegalStateException("Recovered missing chat row for chatId=${message.chatId}"),
+            "saveMessage"
+        )
+        return db.chatDao().getChatById(message.chatId)
+            ?: throw IllegalStateException("Could not recreate chat row for chatId=${message.chatId}")
     }
 
     suspend fun deleteMessage(id: String) {
