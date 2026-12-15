@@ -146,6 +146,34 @@ private fun AboutDialog(onDismiss: () -> Unit) {
     )
 }
 
+/**
+ * While the biometric lock applies, locks protected settings when the app is stopped and asks for
+ * authentication again when it returns to the foreground.
+ */
+@Composable
+private fun ProtectedSettingsLifecycleEffect(
+    biometricLockEnabled: Boolean,
+    isProtectedSettingsRoute: Boolean,
+    onLocked: () -> Unit,
+    onUnlockPrompted: () -> Unit
+) {
+    DisposableEffect(biometricLockEnabled, isProtectedSettingsRoute) {
+        val lifecycle = ProcessLifecycleOwner.get().lifecycle
+        var backgrounded = false
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                backgrounded = true
+                if (biometricLockEnabled && isProtectedSettingsRoute) onLocked()
+            } else if (event == Lifecycle.Event.ON_START && backgrounded) {
+                backgrounded = false
+                if (biometricLockEnabled && isProtectedSettingsRoute) onUnlockPrompted()
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+}
+
 /** Leaves a protected settings screen after the user cancels the biometric prompt. */
 private fun leaveProtectedSettings(navController: androidx.navigation.NavHostController) {
     navController.popBackStack()
@@ -306,21 +334,12 @@ fun AppRoot(viewModel: AppViewModel) {
         }
     }
 
-    DisposableEffect(biometricLockEnabled, isProtectedSettingsRoute) {
-        val lifecycle = ProcessLifecycleOwner.get().lifecycle
-        var backgrounded = false
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                backgrounded = true
-                if (biometricLockEnabled && isProtectedSettingsRoute) protectedSettingsAuthenticated = false
-            } else if (event == Lifecycle.Event.ON_START && backgrounded) {
-                backgrounded = false
-                if (biometricLockEnabled && isProtectedSettingsRoute) biometricAuthAttempt++
-            }
-        }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
-    }
+    ProtectedSettingsLifecycleEffect(
+        biometricLockEnabled = biometricLockEnabled,
+        isProtectedSettingsRoute = isProtectedSettingsRoute,
+        onLocked = { protectedSettingsAuthenticated = false },
+        onUnlockPrompted = { biometricAuthAttempt++ }
+    )
 
     val needsBiometricGate = biometricLockEnabled && isProtectedSettingsRoute && !protectedSettingsAuthenticated
     val modelUsageCounts = remember(chats, modelOverrides) { modelUsageCountsOf(chats, modelOverrides) }
