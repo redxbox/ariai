@@ -1017,33 +1017,37 @@ fun NewChatScreen(
         },
         bottomBar = {
             ChatComposerBar(
-                pending = pending,
-                onRemoveAttachment = { attachmentId ->
-                    pending = pending.filterNot { it.id == attachmentId }
-                },
-                inputText = inputText,
-                onInputTextChange = { inputText = it },
-                onExpand = { showFullEditor = true },
-                chatMode = chatMode,
-                onChatModeChange = onChatModeChange,
-                selectedModelReady = selectedModelReady,
-                isStreaming = isStreaming,
-                isSending = isSending,
-                onStopGeneration = onStopGeneration,
-                onSend = { send() },
-                onShowAttachments = { showAttachments = true },
-                searchMode = searchMode,
-                onShowSearch = { showSearch = true },
-                listening = listening,
-                onToggleListening = {
-                    if (listening) {
-                        activeRecognizer?.stopListening()
-                        listening = false
-                    } else {
-                        requestVoiceInput()
+                state = ChatComposerState(
+                    pending = pending,
+                    inputText = inputText,
+                    chatMode = chatMode,
+                    selectedModelReady = selectedModelReady,
+                    isStreaming = isStreaming,
+                    isSending = isSending,
+                    searchMode = searchMode,
+                    listening = listening,
+                    activeAgent = activeAgent
+                ),
+                callbacks = ChatComposerCallbacks(
+                    onRemoveAttachment = { attachmentId ->
+                        pending = pending.filterNot { it.id == attachmentId }
+                    },
+                    onInputTextChange = { inputText = it },
+                    onExpand = { showFullEditor = true },
+                    onChatModeChange = onChatModeChange,
+                    onStopGeneration = onStopGeneration,
+                    onSend = { send() },
+                    onShowAttachments = { showAttachments = true },
+                    onShowSearch = { showSearch = true },
+                    onToggleListening = {
+                        if (listening) {
+                            activeRecognizer?.stopListening()
+                            listening = false
+                        } else {
+                            requestVoiceInput()
+                        }
                     }
-                },
-                activeAgent = activeAgent
+                )
             )
         }
     ) { padding ->
