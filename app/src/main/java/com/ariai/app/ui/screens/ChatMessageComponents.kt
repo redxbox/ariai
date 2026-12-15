@@ -245,39 +245,76 @@ internal fun AssistantBlock(
             }
         }
         imageUrls.forEach { RemoteImage(it) }
-        if (imagePath != null && !isVideoPath(imagePath) && !isAudioPath(imagePath)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = { onEdit?.invoke() }) {
-                    Text(tx("Edit"), color = Ink.copy(alpha = 0.7f), fontSize = 13.sp)
-                }
-                TextButton(onClick = { onSave?.invoke() }) {
-                    Text(tx("Save"), color = Ink.copy(alpha = 0.7f), fontSize = 13.sp)
+        AssistantActionRow(
+            imagePath = imagePath,
+            isError = isError,
+            retryable = retryable,
+            actions = AssistantActionCallbacks(
+                onCopy = onCopy,
+                onShare = onShare,
+                onBranch = onBranch,
+                onRetry = onRetry,
+                onEdit = onEdit,
+                onSave = onSave
+            )
+        )
+    }
+}
+
+/** Callbacks for the buttons under an assistant reply. A null callback hides or disables its action. */
+private data class AssistantActionCallbacks(
+    val onCopy: (() -> Unit)?,
+    val onShare: (() -> Unit)?,
+    val onBranch: (() -> Unit)?,
+    val onRetry: (() -> Unit)?,
+    val onEdit: (() -> Unit)?,
+    val onSave: (() -> Unit)?
+)
+
+/** Edit and save for generated images; copy, share, branch and retry for text replies. */
+@Composable
+private fun AssistantActionRow(
+    imagePath: String?,
+    isError: Boolean,
+    retryable: Boolean,
+    actions: AssistantActionCallbacks
+) {
+    val onCopy = actions.onCopy
+    val onShare = actions.onShare
+    val onBranch = actions.onBranch
+    val onRetry = actions.onRetry
+    if (imagePath != null && !isVideoPath(imagePath) && !isAudioPath(imagePath)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = { actions.onEdit?.invoke() }) {
+                Text(tx("Edit"), color = Ink.copy(alpha = 0.7f), fontSize = 13.sp)
+            }
+            TextButton(onClick = { actions.onSave?.invoke() }) {
+                Text(tx("Save"), color = Ink.copy(alpha = 0.7f), fontSize = 13.sp)
+            }
+        }
+    } else if (onCopy != null && isError) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ActionIcon(Icons.Default.ContentCopy, tx("Copy"), onCopy)
+            if (retryable && onRetry != null) {
+                TextButton(
+                    onClick = onRetry,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(tx("Retry"), fontSize = 13.sp)
                 }
             }
-        } else if (onCopy != null && isError) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ActionIcon(Icons.Default.ContentCopy, tx("Copy"), onCopy)
-                if (retryable && onRetry != null) {
-                    TextButton(
-                        onClick = onRetry,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text(tx("Retry"), fontSize = 13.sp)
-                    }
-                }
-            }
-        } else if (onCopy != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                ActionIcon(Icons.Default.ContentCopy, tx("Copy"), onCopy)
-                ActionIcon(Icons.Default.Share, tx("Share"), onShare ?: {})
-                ActionIcon(Icons.Default.CallSplit, tx("Branch"), onBranch ?: {})
-                if (retryable && onRetry != null) ActionIcon(Icons.Default.Refresh, tx("Retry"), onRetry)
-            }
+        }
+    } else if (onCopy != null) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            ActionIcon(Icons.Default.ContentCopy, tx("Copy"), onCopy)
+            ActionIcon(Icons.Default.Share, tx("Share"), onShare ?: {})
+            ActionIcon(Icons.Default.CallSplit, tx("Branch"), onBranch ?: {})
+            if (retryable && onRetry != null) ActionIcon(Icons.Default.Refresh, tx("Retry"), onRetry)
         }
     }
 }
