@@ -122,6 +122,44 @@ private fun voiceErrorReason(error: Int): String = when (error) {
     else -> "Voice input stopped. Try again."
 }
 
+/** Why the model cannot be used yet, or the hint to pick one. */
+private fun buildModelSetupMessage(
+    providers: List<Provider>,
+    requestedProvider: Provider?,
+    currentProvider: Provider?
+): String = when {
+    providers.isEmpty() -> tx("Add your first AI provider to start chatting")
+    requestedProvider != null && !requestedProvider.enabled -> tx("Selected provider is disabled. Choose another model.")
+    currentProvider == null -> tx("No provider is enabled. Enable one to start chatting.")
+    currentProvider?.models?.isEmpty() == true -> tx("No models available. Manage providers to fetch models.")
+    else -> tx("Tap to choose a model")
+}
+
+/** The tool name currently running, or null when no tool is active. */
+private fun toolStatusLabel(state: ChatGenerationState, activeToolUpdate: ToolExecutionUpdate?): String? = when (state) {
+    is ChatGenerationState.ToolCalling -> "${tx(activeToolUpdate?.label ?: state.toolName)} · ${tx("Calling tool")}"
+    is ChatGenerationState.ToolExecuting -> "${tx(activeToolUpdate?.label ?: state.toolName)} · ${tx("Executing")}"
+    else -> activeToolUpdate?.let { tx(it.label) }
+}
+
+/** Progress steps shown while a reply is being generated. */
+private fun waitingStagesFor(replyStarted: Boolean, latestUserHasAttachments: Boolean): List<GenerationStage> = buildList {
+    add(GenerationStage(tx("Sending your message"), GenerationStageState.DONE))
+    if (latestUserHasAttachments) add(GenerationStage(tx("Reading attachments"), GenerationStageState.DONE))
+    add(
+        GenerationStage(
+            tx("Waiting for the model"),
+            if (replyStarted) GenerationStageState.DONE else GenerationStageState.ACTIVE
+        )
+    )
+    add(
+        GenerationStage(
+            tx("Writing the reply"),
+            if (replyStarted) GenerationStageState.ACTIVE else GenerationStageState.PENDING
+        )
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NewChatScreen(
@@ -358,13 +396,7 @@ fun NewChatScreen(
     var checkingConnection by remember(requestedProvider?.id) { mutableStateOf(false) }
     val selectedModelCapabilities = requestedProvider?.models?.firstOrNull { it.id == selectedModel }
     val selectedModelReady = requestedProvider?.enabled == true && selectedModelCapabilities != null
-    val modelSetupMessage = when {
-        providers.isEmpty() -> tx("Add your first AI provider to start chatting")
-        requestedProvider != null && !requestedProvider.enabled -> tx("Selected provider is disabled. Choose another model.")
-        currentProvider == null -> tx("No provider is enabled. Enable one to start chatting.")
-        currentProvider?.models?.isEmpty() == true -> tx("No models available. Manage providers to fetch models.")
-        else -> tx("Tap to choose a model")
-    }
+    val modelSetupMessage = buildModelSetupMessage(providers, requestedProvider, currentProvider)
     val selectedModelLabel = selectedModelCapabilities?.displayName
         ?: selectedModel?.substringAfterLast('/')
         ?: tx("Choose model")
@@ -376,11 +408,7 @@ fun NewChatScreen(
     val generationActive = isSending || isStreaming
     val showWaitingStatus = generationActive && !hasStreamingText
     val activeToolUpdate = toolExecutionUpdates.lastOrNull { it.phase.isActive }
-    val toolStateLabel = when (val state = generationState) {
-        is ChatGenerationState.ToolCalling -> "${tx(activeToolUpdate?.label ?: state.toolName)} · ${tx("Calling tool")}"
-        is ChatGenerationState.ToolExecuting -> "${tx(activeToolUpdate?.label ?: state.toolName)} · ${tx("Executing")}"
-        else -> activeToolUpdate?.let { tx(it.label) }
-    }
+    val toolStateLabel = toolStatusLabel(generationState, activeToolUpdate)
     val waitingStatus = when {
         toolStateLabel != null -> toolStateLabel
         chatMode == ChatMode.IMAGE || selectedModelIsImageOnly -> tx("Preparing image generation")
@@ -392,22 +420,7 @@ fun NewChatScreen(
     val latestUserHasAttachments = messages.lastOrNull { it.role == MessageRole.USER }
         ?.attachments?.isNotEmpty() == true
     val replyStarted = hasStreamingText
-    val waitingStages = buildList {
-        add(GenerationStage(tx("Sending your message"), GenerationStageState.DONE))
-        if (latestUserHasAttachments) add(GenerationStage(tx("Reading attachments"), GenerationStageState.DONE))
-        add(
-            GenerationStage(
-                tx("Waiting for the model"),
-                if (replyStarted) GenerationStageState.DONE else GenerationStageState.ACTIVE
-            )
-        )
-        add(
-            GenerationStage(
-                tx("Writing the reply"),
-                if (replyStarted) GenerationStageState.ACTIVE else GenerationStageState.PENDING
-            )
-        )
-    }
+    val waitingStages = waitingStagesFor(replyStarted, latestUserHasAttachments)
     val completedStatus = when {
         chatMode == ChatMode.IMAGE || selectedModelIsImageOnly -> tx("Image ready")
         chatMode == ChatMode.VIDEO || selectedModelIsVideoOnly -> tx("Video ready")
