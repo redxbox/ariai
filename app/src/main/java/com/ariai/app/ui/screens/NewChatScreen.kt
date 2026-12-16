@@ -160,6 +160,52 @@ private fun waitingStagesFor(replyStarted: Boolean, latestUserHasAttachments: Bo
     )
 }
 
+/** Mutable timing values read by the chat UI: when the current generation started and how long each run took. */
+private class GenerationTiming {
+    var startedAtMs by mutableStateOf<Long?>(null)
+    var elapsedSeconds by mutableStateOf(0L)
+    var completedSeconds by mutableStateOf<Long?>(null)
+    var chatId by mutableStateOf<String?>(null)
+}
+
+/** Keeps [GenerationTiming] in step with generation start and stop, and resets it when the chat changes. */
+@Composable
+private fun rememberGenerationTiming(generationActive: Boolean, screenChatId: String?): GenerationTiming {
+    val timing = remember { GenerationTiming().apply { chatId = screenChatId } }
+    LaunchedEffect(generationActive) {
+        if (generationActive) {
+            if (timing.startedAtMs == null) {
+                timing.startedAtMs = SystemClock.elapsedRealtime()
+                timing.elapsedSeconds = 0L
+                timing.completedSeconds = null
+            }
+        } else {
+            timing.startedAtMs?.let { startedAt ->
+                val duration = ((SystemClock.elapsedRealtime() - startedAt) / 1_000L).coerceAtLeast(1L)
+                timing.elapsedSeconds = duration
+                timing.completedSeconds = duration
+                timing.startedAtMs = null
+            }
+        }
+    }
+    LaunchedEffect(timing.startedAtMs) {
+        val startedAt = timing.startedAtMs ?: return@LaunchedEffect
+        while (true) {
+            timing.elapsedSeconds = ((SystemClock.elapsedRealtime() - startedAt) / 1_000L).coerceAtLeast(0L)
+            delay(1_000L)
+        }
+    }
+    LaunchedEffect(screenChatId) {
+        if (timing.chatId != screenChatId && !generationActive) {
+            timing.startedAtMs = null
+            timing.elapsedSeconds = 0L
+            timing.completedSeconds = null
+        }
+        timing.chatId = screenChatId
+    }
+    return timing
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NewChatScreen(
@@ -428,43 +474,8 @@ fun NewChatScreen(
         searchMode != SearchMode.OFF -> tx("Search finished")
         else -> tx("Think time")
     }
-    var generationStartedAtMs by remember { mutableStateOf<Long?>(null) }
-    var elapsedGenerationSeconds by remember { mutableStateOf(0L) }
-    var completedGenerationSeconds by remember { mutableStateOf<Long?>(null) }
-    var timingChatId by remember { mutableStateOf(screenChatId) }
-
-    LaunchedEffect(generationActive) {
-        if (generationActive) {
-            if (generationStartedAtMs == null) {
-                generationStartedAtMs = SystemClock.elapsedRealtime()
-                elapsedGenerationSeconds = 0L
-                completedGenerationSeconds = null
-            }
-        } else {
-            generationStartedAtMs?.let { startedAt ->
-                val duration = ((SystemClock.elapsedRealtime() - startedAt) / 1_000L).coerceAtLeast(1L)
-                elapsedGenerationSeconds = duration
-                completedGenerationSeconds = duration
-                generationStartedAtMs = null
-            }
-        }
-    }
-    LaunchedEffect(generationStartedAtMs) {
-        val startedAt = generationStartedAtMs ?: return@LaunchedEffect
-        while (true) {
-            elapsedGenerationSeconds = ((SystemClock.elapsedRealtime() - startedAt) / 1_000L).coerceAtLeast(0L)
-            delay(1_000L)
-        }
-    }
-    LaunchedEffect(screenChatId) {
-        if (timingChatId != screenChatId && !generationActive) {
-            generationStartedAtMs = null
-            elapsedGenerationSeconds = 0L
-            completedGenerationSeconds = null
-        }
-        timingChatId = screenChatId
-    }
-    val showCompletedTiming = !generationActive && completedGenerationSeconds != null &&
+    val timing = rememberGenerationTiming(generationActive, screenChatId)
+    val showCompletedTiming = !generationActive && timing.completedSeconds != null &&
         messages.lastOrNull()?.let { it.role == MessageRole.ASSISTANT && it.status != MessageStatus.ERROR } == true
     val imageGenerationAvailable = providers.any { provider ->
         provider.enabled && provider.models.any { it.supportsImageGen }
@@ -1107,7 +1118,7 @@ fun NewChatScreen(
                             toolExecutionUpdates = toolExecutionUpdates,
                             showCompletedTiming = showCompletedTiming,
                             completedStatus = completedStatus,
-                            completedGenerationSeconds = completedGenerationSeconds,
+                            completedGenerationSeconds = timing.completedSeconds,
                             isStreaming = isStreaming,
                             isSending = isSending,
                             fontSize = fontSize,
@@ -1115,7 +1126,7 @@ fun NewChatScreen(
                             showWaitingStatus = showWaitingStatus,
                             generationActive = generationActive,
                             waitingStatus = waitingStatus,
-                            elapsedGenerationSeconds = elapsedGenerationSeconds,
+                            elapsedGenerationSeconds = timing.elapsedSeconds,
                             waitingStages = waitingStages,
                             currentStreamingContent = currentStreamingContent
                         ),
