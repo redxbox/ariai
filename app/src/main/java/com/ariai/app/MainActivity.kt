@@ -198,44 +198,6 @@ private fun leaveProtectedSettings(navController: androidx.navigation.NavHostCon
     }
 }
 
-/** True when the device can authenticate with the sensitive-settings authenticator types. */
-private fun canAuthenticateSensitiveSettings(activity: FragmentActivity): Boolean =
-    androidx.biometric.BiometricManager.from(activity).canAuthenticate(biometricAuthenticatorTypes()) ==
-        androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS
-
-/** Up to six recently used assistant models, most recent first, for the picker's recent group. */
-/** Outcome of one biometric prompt for the protected settings screens. */
-private class ProtectedAccess(val authenticated: Boolean, val error: String?)
-
-/** Runs the biometric prompt when the device supports it, and reports either access or the reason it failed. */
-private suspend fun promptProtectedSettingsAccess(activity: FragmentActivity?): ProtectedAccess = when {
-    activity == null || !canAuthenticateSensitiveSettings(activity) ->
-        ProtectedAccess(false, tx("Biometric authentication is unavailable."))
-    authenticateSensitiveSettings(activity) -> ProtectedAccess(true, null)
-    else -> ProtectedAccess(false, tx("Authentication was cancelled or failed."))
-}
-
-private fun recentModelKeysOf(messageStats: List<com.ariai.app.data.local.MessageStatRow>): List<String> =
-    messageStats.asSequence()
-        .filter { it.role == "assistant" && !it.modelId.isNullOrBlank() }
-        .sortedByDescending { it.timestamp }
-        .map { com.ariai.app.data.models.favoriteKey(it.providerId.orEmpty(), it.modelId!!) }
-        .distinct()
-        .take(6)
-        .toList()
-
-/** How many chats use each (provider, model) pair, counting per-chat overrides before the chat's own settings. */
-private fun modelUsageCountsOf(
-    chats: List<com.ariai.app.data.models.Chat>,
-    modelOverrides: Map<String, Pair<String, String>>
-): Map<Pair<String, String>, Int> =
-    chats.mapNotNull { savedChat ->
-        val override = modelOverrides[savedChat.id]
-        val providerId = override?.first ?: savedChat.providerId
-        val modelId = override?.second ?: savedChat.modelId
-        if (providerId != null && modelId != null) providerId to modelId else null
-    }.groupingBy { it }.eachCount()
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppRoot(viewModel: AppViewModel) {
