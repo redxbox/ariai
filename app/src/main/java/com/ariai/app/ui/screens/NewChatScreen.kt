@@ -78,7 +78,6 @@ private val Accent: Color @Composable @ReadOnlyComposable get() = AriAccent
 private val Ink: Color @Composable @ReadOnlyComposable get() = AriInk
 private val Muted: Color @Composable @ReadOnlyComposable get() = AriMuted
 private val PageBg: Color @Composable @ReadOnlyComposable get() = AriPaper
-@OptIn(ExperimentalMaterial3Api::class)
 /** Builds the speech intent: Persian or English, with Android 14+ language switching. */
 private fun buildVoiceRecognitionIntent(): android.content.Intent {
     val preferredSpeechLanguage = if (
@@ -123,6 +122,7 @@ private fun voiceErrorReason(error: Int): String = when (error) {
     else -> "Voice input stopped. Try again."
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NewChatScreen(
     chat: Chat?,
