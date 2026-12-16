@@ -224,38 +224,6 @@ internal sealed interface PickerGroupMark {
 internal data class PickerRowStatus(val selected: Boolean, val favorite: Boolean)
 
 @Composable
-private fun PickerModelTitle(entry: PickerModelEntry, selected: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            entry.model.displayName.ifBlank { entry.model.id },
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = AriInk,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        if (selected) {
-            Surface(shape = RoundedCornerShape(50), color = AriTint) {
-                Text(tx("Selected"), fontSize = 9.sp, color = AriMuted, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun PickerFavoriteButton(favorite: Boolean, onToggle: () -> Unit) {
-    IconButton(onClick = onToggle, modifier = Modifier.size(38.dp)) {
-        Icon(
-            if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-            contentDescription = if (favorite) tx("Remove from favorites") else tx("Add to favorites"),
-            tint = if (favorite) MaterialTheme.colorScheme.primary else AriMuted.copy(alpha = 0.72f),
-            modifier = Modifier.size(17.dp)
-        )
-    }
-}
-
-@Composable
 internal fun PickerModelRow(
     entry: PickerModelEntry,
     status: PickerRowStatus,
@@ -286,7 +254,22 @@ internal fun PickerModelRow(
         ) {
             ModelCubeGlyph(modifier = Modifier.size(22.dp), tint = AriInk)
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                PickerModelTitle(entry = entry, selected = selected)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        entry.model.displayName.ifBlank { entry.model.id },
+                        fontSize = 13.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = AriInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (selected) {
+                        Surface(shape = RoundedCornerShape(50), color = AriTint) {
+                            Text(tx("Selected"), fontSize = 9.sp, color = AriMuted, fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                        }
+                    }
+                }
                 Text(
                     modelSummary(entry),
                     fontSize = 10.sp,
@@ -295,7 +278,14 @@ internal fun PickerModelRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            PickerFavoriteButton(favorite = favorite, onToggle = onToggleFavorite)
+            IconButton(onClick = onToggleFavorite, modifier = Modifier.size(38.dp)) {
+                Icon(
+                    if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                    contentDescription = if (favorite) tx("Remove from favorites") else tx("Add to favorites"),
+                    tint = if (favorite) MaterialTheme.colorScheme.primary else AriMuted.copy(alpha = 0.72f),
+                    modifier = Modifier.size(17.dp)
+                )
+            }
             RadioButton(
                 selected = selected,
                 onClick = onSelect,
