@@ -88,21 +88,25 @@ internal fun ProviderPickerPane(
             ) {
                 item(key = "provider-filter:all") {
                     ProviderListItem(
-                        provider = null,
-                        label = tx("All models"),
-                        modelCount = totalModelCount,
-                        selected = selectedProviderId == null,
-                        tag = "provider-filter-all",
+                        entry = ProviderFilterEntry(
+                            provider = null,
+                            label = tx("All models"),
+                            modelCount = totalModelCount,
+                            selected = selectedProviderId == null,
+                            tag = "provider-filter-all"
+                        ),
                         onClick = { onSelectProvider(null) }
                     )
                 }
                 items(providers, key = { "provider:${it.id}" }) { provider ->
                     ProviderListItem(
-                        provider = provider,
-                        label = provider.name,
-                        modelCount = provider.models.size,
-                        selected = selectedProviderId == provider.id,
-                        tag = "provider-filter-${provider.id}",
+                        entry = ProviderFilterEntry(
+                            provider = provider,
+                            label = provider.name,
+                            modelCount = provider.models.size,
+                            selected = selectedProviderId == provider.id,
+                            tag = "provider-filter-${provider.id}"
+                        ),
                         onClick = { onSelectProvider(provider.id) }
                     )
                 }
@@ -138,21 +142,25 @@ internal fun CompactProviderRail(
             ) {
                 item(key = "provider-filter:all") {
                     ProviderCompactItem(
-                        provider = null,
-                        label = tx("All models"),
-                        modelCount = totalModelCount,
-                        selected = selectedProviderId == null,
-                        tag = "provider-filter-all",
+                        entry = ProviderFilterEntry(
+                            provider = null,
+                            label = tx("All models"),
+                            modelCount = totalModelCount,
+                            selected = selectedProviderId == null,
+                            tag = "provider-filter-all"
+                        ),
                         onClick = { onSelectProvider(null) }
                     )
                 }
                 items(providers, key = { "provider:${it.id}" }) { provider ->
                     ProviderCompactItem(
-                        provider = provider,
-                        label = provider.name,
-                        modelCount = provider.models.size,
-                        selected = selectedProviderId == provider.id,
-                        tag = "provider-filter-${provider.id}",
+                        entry = ProviderFilterEntry(
+                            provider = provider,
+                            label = provider.name,
+                            modelCount = provider.models.size,
+                            selected = selectedProviderId == provider.id,
+                            tag = "provider-filter-${provider.id}"
+                        ),
                         onClick = { onSelectProvider(provider.id) }
                     )
                 }
@@ -167,15 +175,25 @@ internal fun CompactProviderRail(
     }
 }
 
+/** Display fields for one provider or "All models" row in the picker's filter lists. */
+internal class ProviderFilterEntry(
+    val provider: Provider?,
+    val label: String,
+    val modelCount: Int,
+    val selected: Boolean,
+    val tag: String
+)
+
 @Composable
 internal fun ProviderListItem(
-    provider: Provider?,
-    label: String,
-    modelCount: Int,
-    selected: Boolean,
-    tag: String,
+    entry: ProviderFilterEntry,
     onClick: () -> Unit
 ) {
+    val provider = entry.provider
+    val label = entry.label
+    val modelCount = entry.modelCount
+    val selected = entry.selected
+    val tag = entry.tag
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
@@ -219,13 +237,14 @@ internal fun ProviderListItem(
 
 @Composable
 internal fun ProviderCompactItem(
-    provider: Provider?,
-    label: String,
-    modelCount: Int,
-    selected: Boolean,
-    tag: String,
+    entry: ProviderFilterEntry,
     onClick: () -> Unit
 ) {
+    val provider = entry.provider
+    val label = entry.label
+    val modelCount = entry.modelCount
+    val selected = entry.selected
+    val tag = entry.tag
     val chipColor by animateColorAsState(
         targetValue = if (selected) AriTint.copy(alpha = 0.62f) else Color.Transparent,
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
