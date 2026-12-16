@@ -54,57 +54,67 @@ fun StatsScreen(
         contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tx("Back"), tint = AriInk)
-                }
-                Text(tx("Statistics"), color = AriInk, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        item { StatsTopBar(onBack) }
+        item { StatsSummaryCards(chatCount, userMessages, replies, totalTokens) }
+        item { ActivityCard(today, perDay) }
+        topModelItems(topModels)
+    }
+}
+
+@Composable
+private fun StatsTopBar(onBack: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tx("Back"), tint = AriInk)
+        }
+        Text(tx("Statistics"), color = AriInk, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun StatsSummaryCards(chatCount: Int, userMessages: Int, replies: Int, totalTokens: Long) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            StatCard(tx("Chats"), chatCount.toString(), Modifier.weight(1f))
+            StatCard(tx("Your messages"), userMessages.toString(), Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            StatCard(tx("AI replies"), replies.toString(), Modifier.weight(1f))
+            StatCard(tx("Tokens used"), "%,d".format(totalTokens), Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun ActivityCard(today: LocalDate, perDay: Map<LocalDate, Int>) {
+    Surface(shape = RoundedCornerShape(18.dp), color = AriCard, modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tx("Activity, last 12 weeks"), color = AriInk, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            ActivityGrid(today = today, perDay = perDay)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(tx("Less"), color = AriMuted, fontSize = 11.sp)
+                listOf(0, 1, 3, 6, 11).forEach { level -> Cell(level, size = 12.dp) }
+                Text(tx("More"), color = AriMuted, fontSize = 11.sp)
             }
         }
+    }
+}
 
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    StatCard(tx("Chats"), chatCount.toString(), Modifier.weight(1f))
-                    StatCard(tx("Your messages"), userMessages.toString(), Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    StatCard(tx("AI replies"), replies.toString(), Modifier.weight(1f))
-                    StatCard(tx("Tokens used"), "%,d".format(totalTokens), Modifier.weight(1f))
-                }
-            }
-        }
-
-        item {
-            Surface(shape = RoundedCornerShape(18.dp), color = AriCard, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(tx("Activity, last 12 weeks"), color = AriInk, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    ActivityGrid(today = today, perDay = perDay)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(tx("Less"), color = AriMuted, fontSize = 11.sp)
-                        listOf(0, 1, 3, 6, 11).forEach { level -> Cell(level, size = 12.dp) }
-                        Text(tx("More"), color = AriMuted, fontSize = 11.sp)
-                    }
-                }
-            }
-        }
-
-        item {
-            Text(tx("Most used models"), color = AriInk, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-        }
-        if (topModels.isEmpty()) {
-            item { Text(tx("No replies yet"), color = AriMuted, fontSize = 13.sp) }
-        } else {
-            items(topModels, key = { it.key }) { entry ->
-                Surface(shape = RoundedCornerShape(14.dp), color = AriCard, modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(entry.key, color = AriInk, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1)
-                        Text("${entry.value}", color = AriMuted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    }
+private fun LazyListScope.topModelItems(topModels: List<Map.Entry<String, Int>>) {
+    item {
+        Text(tx("Most used models"), color = AriInk, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+    }
+    if (topModels.isEmpty()) {
+        item { Text(tx("No replies yet"), color = AriMuted, fontSize = 13.sp) }
+    } else {
+        items(topModels, key = { it.key }) { entry ->
+            Surface(shape = RoundedCornerShape(14.dp), color = AriCard, modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(entry.key, color = AriInk, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1)
+                    Text("${entry.value}", color = AriMuted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }
