@@ -772,8 +772,9 @@ wait_for_text "Configuration" 20
 expect_text "smoke-model"
 shot 35-unsaved-model-added
 
-tap_exact "Configuration"
-tap_scroll "Advanced"
+tap_exact "Advanced Settings"
+wait_for_text "Advanced" 10
+tap_exact "Advanced"
 expect_text "Custom headers"
 shot 36-provider-advanced
 # Add a blank header row to check that editor, without saving the provider.
