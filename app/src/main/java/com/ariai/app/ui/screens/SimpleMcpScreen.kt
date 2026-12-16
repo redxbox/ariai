@@ -81,6 +81,24 @@ fun SimpleMcpScreen(
     var serverToEnable by remember { mutableStateOf<McpServerItem?>(null) }
     var catalogDialog by remember { mutableStateOf<McpCatalogDialogState?>(null) }
 
+    fun openResourceCatalog(server: McpServerItem) {
+        catalogDialog = McpCatalogDialogState(server.id, server.name, McpCatalogKind.RESOURCES)
+        onListResources(server.id) { resources, error ->
+            catalogDialog = catalogDialog?.takeIf {
+                it.serverId == server.id && it.kind == McpCatalogKind.RESOURCES
+            }?.copy(loading = false, resources = resources, error = error)
+        }
+    }
+
+    fun openPromptCatalog(server: McpServerItem) {
+        catalogDialog = McpCatalogDialogState(server.id, server.name, McpCatalogKind.PROMPTS)
+        onListPrompts(server.id) { prompts, error ->
+            catalogDialog = catalogDialog?.takeIf {
+                it.serverId == server.id && it.kind == McpCatalogKind.PROMPTS
+            }?.copy(loading = false, prompts = prompts, error = error)
+        }
+    }
+
     Scaffold(
         containerColor = AriPaper,
         topBar = {
@@ -150,116 +168,21 @@ fun SimpleMcpScreen(
             }
 
             items(servers, key = { "server:${it.id}" }) { server ->
-                val status = runtimeStates[server.id] ?: McpServerRuntimeState()
-                val credentialMissing = server.authType != McpAuthType.NONE && server.authSecret.isNullOrBlank()
-                Surface(shape = RoundedCornerShape(18.dp), color = AriCard, shadowElevation = 0.dp, modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(server.name, fontWeight = FontWeight.Medium, fontSize = 15.sp, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(server.transport.label, fontSize = 11.sp, color = Ink.copy(alpha = 0.55f))
-                                Text(server.url, fontSize = 11.sp, color = Ink.copy(alpha = 0.45f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            IconButton(
-                                onClick = { editingServer = server; showAdd = true },
-                                modifier = Modifier.semantics { contentDescription = tx("Edit MCP server") }
-                            ) {
-                                Icon(Icons.Default.Edit, contentDescription = null, tint = Ink.copy(alpha = 0.55f))
-                            }
-                            IconButton(
-                                onClick = { onTestConnection(server.id) },
-                                enabled = !status.isConnecting,
-                                modifier = Modifier.semantics { contentDescription = tx("Test connection") }
-                            ) {
-                                Icon(Icons.Default.Refresh, contentDescription = null, tint = if (!status.isConnecting) Accent else Ink.copy(alpha = 0.35f))
-                            }
-                            IconButton(onClick = { onRemove(server.id) }) {
-                                Icon(Icons.Default.Delete, contentDescription = tx("Remove server"), tint = Ink.copy(alpha = 0.45f))
-                            }
-                            Switch(
-                                checked = server.enabled,
-                                onCheckedChange = { enabled ->
-                                    if (enabled) serverToEnable = server else onToggle(server.id)
-                                },
-                                colors = SwitchDefaults.colors(checkedTrackColor = Accent),
-                                modifier = Modifier.testTag("mcp-toggle-${server.id}")
-                                    .semantics { contentDescription = "${server.name} ${tx("Enable")}" }
-                            )
-                        }
-
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            val statusColor = when {
-                                status.error != null -> Color(0xFFB3261E)
-                                status.isConnecting -> Accent
-                                status.checkedAtMillis != null -> Ink
-                                else -> Ink.copy(alpha = 0.55f)
-                            }
-                            when {
-                                status.error != null -> Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = statusColor, modifier = Modifier.size(16.dp))
-                                status.checkedAtMillis != null && status.error == null -> Icon(Icons.Default.CheckCircle, contentDescription = null, tint = statusColor, modifier = Modifier.size(16.dp))
-                            }
-                            val statusText = when {
-                                status.isConnecting -> tx("Connecting…")
-                                status.error != null -> "${tx("Connection failed")}: ${status.error}"
-                                credentialMissing -> tx("Credential needs to be entered again.")
-                                status.checkedAtMillis != null -> "${status.toolNames.size} ${tx("tools discovered")}"
-                                server.enabled -> tx("Enabled · not tested")
-                                else -> tx("Disabled")
-                            }
-                            Text(statusText, fontSize = 11.sp, color = statusColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-
-                        if (server.authType != McpAuthType.NONE) {
-                            Text(
-                                if (credentialMissing) tx("Credential needs to be entered again.") else tx("Credential stored securely"),
-                                fontSize = 11.sp,
-                                color = Ink.copy(alpha = 0.55f)
-                            )
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(
-                                enabled = server.enabled && !credentialMissing && !status.isConnecting,
-                                onClick = {
-                                    catalogDialog = McpCatalogDialogState(server.id, server.name, McpCatalogKind.RESOURCES)
-                                    onListResources(server.id) { resources, error ->
-                                        catalogDialog = catalogDialog?.takeIf {
-                                            it.serverId == server.id && it.kind == McpCatalogKind.RESOURCES
-                                        }?.copy(loading = false, resources = resources, error = error)
-                                    }
-                                }
-                            ) { Text(tx("Resources")) }
-                            TextButton(
-                                enabled = server.enabled && !credentialMissing && !status.isConnecting,
-                                onClick = {
-                                    catalogDialog = McpCatalogDialogState(server.id, server.name, McpCatalogKind.PROMPTS)
-                                    onListPrompts(server.id) { prompts, error ->
-                                        catalogDialog = catalogDialog?.takeIf {
-                                            it.serverId == server.id && it.kind == McpCatalogKind.PROMPTS
-                                        }?.copy(loading = false, prompts = prompts, error = error)
-                                    }
-                                }
-                            ) { Text(tx("Prompts")) }
-                        }
-
-                        if (status.toolNames.isNotEmpty()) {
-                            Text(tx("Discovered tools · select which may be used in chats."), fontSize = 11.sp, color = Ink.copy(alpha = 0.65f))
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                status.toolNames.forEach { toolName ->
-                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                        Checkbox(
-                                            checked = toolName in server.allowedToolNames,
-                                            onCheckedChange = { onToggleTool(server.id, toolName) },
-                                            colors = CheckboxDefaults.colors(checkedColor = Accent),
-                                            modifier = Modifier.testTag("mcp-tool-${server.id}-$toolName")
-                                        )
-                                        Text(toolName, fontSize = 12.sp, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                McpServerCard(
+                    server = server,
+                    status = runtimeStates[server.id] ?: McpServerRuntimeState(),
+                    credentialMissing = server.authType != McpAuthType.NONE && server.authSecret.isNullOrBlank(),
+                    actions = McpServerActions(
+                        onEdit = { editingServer = server; showAdd = true },
+                        onTest = { onTestConnection(server.id) },
+                        onRemove = { onRemove(server.id) },
+                        onEnableRequested = { serverToEnable = server },
+                        onToggle = { onToggle(server.id) },
+                        onToggleTool = { toolName -> onToggleTool(server.id, toolName) },
+                        onResources = { openResourceCatalog(server) },
+                        onPrompts = { openPromptCatalog(server) }
+                    )
+                )
             }
 
             item { Spacer(Modifier.height(72.dp)) }
@@ -267,53 +190,7 @@ fun SimpleMcpScreen(
     }
 
     catalogDialog?.let { catalog ->
-        val title = tx(if (catalog.kind == McpCatalogKind.RESOURCES) "MCP resources" else "MCP prompts")
-        AlertDialog(
-            onDismissRequest = { catalogDialog = null },
-            title = { Text("$title · ${catalog.serverName}", color = Ink, fontWeight = FontWeight.SemiBold) },
-            text = {
-                Column(
-                    modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    when {
-                        catalog.loading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Accent, strokeWidth = 2.dp)
-                            Text(tx("Loading MCP catalog…"), color = Ink)
-                        }
-                        catalog.error != null -> Text(catalog.error, color = Color(0xFFB3261E))
-                        catalog.kind == McpCatalogKind.RESOURCES && catalog.resources.isEmpty() ->
-                            Text(tx("This server did not advertise any resources."), color = Ink.copy(alpha = 0.65f))
-                        catalog.kind == McpCatalogKind.PROMPTS && catalog.prompts.isEmpty() ->
-                            Text(tx("This server did not advertise any prompts."), color = Ink.copy(alpha = 0.65f))
-                        catalog.kind == McpCatalogKind.RESOURCES -> catalog.resources.forEach { resource ->
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(resource.name, color = Ink, fontWeight = FontWeight.Medium)
-                                Text(resource.uri, color = Ink.copy(alpha = 0.65f), fontSize = 11.sp)
-                                if (resource.mimeType.isNotBlank()) Text(resource.mimeType, color = Ink.copy(alpha = 0.55f), fontSize = 11.sp)
-                                if (resource.description.isNotBlank()) Text(resource.description, color = Ink.copy(alpha = 0.72f), fontSize = 12.sp)
-                            }
-                        }
-                        else -> catalog.prompts.forEach { prompt ->
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(prompt.name, color = Ink, fontWeight = FontWeight.Medium)
-                                if (prompt.description.isNotBlank()) Text(prompt.description, color = Ink.copy(alpha = 0.72f), fontSize = 12.sp)
-                                if (prompt.arguments.isNotEmpty()) {
-                                    val argumentNames = prompt.arguments.joinToString(", ") { argument ->
-                                        argument.name + if (argument.required) " *" else ""
-                                    }
-                                    Text("${tx("Arguments")}: $argumentNames", color = Ink.copy(alpha = 0.6f), fontSize = 11.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { catalogDialog = null }) { Text(tx("Close")) }
-            },
-            containerColor = AriCard
-        )
+        McpCatalogDialog(catalog = catalog, onDismiss = { catalogDialog = null })
     }
 
     if (showAdd) {
@@ -579,6 +456,172 @@ private fun McpServerBasicFields(draft: McpServerDraft) {
 }
 
 /** OAuth endpoint, client and scope fields, the redirect URI, and the connection status line. */
+/** Callbacks for one server row, bundled so McpServerCard keeps a short parameter list. */
+private class McpServerActions(
+    val onEdit: () -> Unit,
+    val onTest: () -> Unit,
+    val onRemove: () -> Unit,
+    val onEnableRequested: () -> Unit,
+    val onToggle: () -> Unit,
+    val onToggleTool: (String) -> Unit,
+    val onResources: () -> Unit,
+    val onPrompts: () -> Unit
+)
+
+@Composable
+private fun McpServerCard(
+    server: McpServerItem,
+    status: McpServerRuntimeState,
+    credentialMissing: Boolean,
+    actions: McpServerActions
+) {
+    Surface(shape = RoundedCornerShape(18.dp), color = AriCard, shadowElevation = 0.dp, modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(server.name, fontWeight = FontWeight.Medium, fontSize = 15.sp, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(server.transport.label, fontSize = 11.sp, color = Ink.copy(alpha = 0.55f))
+                    Text(server.url, fontSize = 11.sp, color = Ink.copy(alpha = 0.45f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                IconButton(
+                    onClick = actions.onEdit,
+                    modifier = Modifier.semantics { contentDescription = tx("Edit MCP server") }
+                ) {
+                    Icon(Icons.Default.Edit, contentDescription = null, tint = Ink.copy(alpha = 0.55f))
+                }
+                IconButton(
+                    onClick = actions.onTest,
+                    enabled = !status.isConnecting,
+                    modifier = Modifier.semantics { contentDescription = tx("Test connection") }
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, tint = if (!status.isConnecting) Accent else Ink.copy(alpha = 0.35f))
+                }
+                IconButton(onClick = actions.onRemove) {
+                    Icon(Icons.Default.Delete, contentDescription = tx("Remove server"), tint = Ink.copy(alpha = 0.45f))
+                }
+                Switch(
+                    checked = server.enabled,
+                    onCheckedChange = { enabled ->
+                        if (enabled) actions.onEnableRequested() else actions.onToggle()
+                    },
+                    colors = SwitchDefaults.colors(checkedTrackColor = Accent),
+                    modifier = Modifier.testTag("mcp-toggle-${server.id}")
+                        .semantics { contentDescription = "${server.name} ${tx("Enable")}" }
+                )
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val statusColor = when {
+                    status.error != null -> Color(0xFFB3261E)
+                    status.isConnecting -> Accent
+                    status.checkedAtMillis != null -> Ink
+                    else -> Ink.copy(alpha = 0.55f)
+                }
+                when {
+                    status.error != null -> Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = statusColor, modifier = Modifier.size(16.dp))
+                    status.checkedAtMillis != null && status.error == null -> Icon(Icons.Default.CheckCircle, contentDescription = null, tint = statusColor, modifier = Modifier.size(16.dp))
+                }
+                val statusText = when {
+                    status.isConnecting -> tx("Connecting…")
+                    status.error != null -> "${tx("Connection failed")}: ${status.error}"
+                    credentialMissing -> tx("Credential needs to be entered again.")
+                    status.checkedAtMillis != null -> "${status.toolNames.size} ${tx("tools discovered")}"
+                    server.enabled -> tx("Enabled · not tested")
+                    else -> tx("Disabled")
+                }
+                Text(statusText, fontSize = 11.sp, color = statusColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+
+            if (server.authType != McpAuthType.NONE) {
+                Text(
+                    if (credentialMissing) tx("Credential needs to be entered again.") else tx("Credential stored securely"),
+                    fontSize = 11.sp,
+                    color = Ink.copy(alpha = 0.55f)
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    enabled = server.enabled && !credentialMissing && !status.isConnecting,
+                    onClick = actions.onResources
+                ) { Text(tx("Resources")) }
+                TextButton(
+                    enabled = server.enabled && !credentialMissing && !status.isConnecting,
+                    onClick = actions.onPrompts
+                ) { Text(tx("Prompts")) }
+            }
+
+            if (status.toolNames.isNotEmpty()) {
+                Text(tx("Discovered tools · select which may be used in chats."), fontSize = 11.sp, color = Ink.copy(alpha = 0.65f))
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    status.toolNames.forEach { toolName ->
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Checkbox(
+                                checked = toolName in server.allowedToolNames,
+                                onCheckedChange = { actions.onToggleTool(toolName) },
+                                colors = CheckboxDefaults.colors(checkedColor = Accent),
+                                modifier = Modifier.testTag("mcp-tool-${server.id}-$toolName")
+                            )
+                            Text(toolName, fontSize = 12.sp, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun McpCatalogDialog(catalog: McpCatalogDialogState, onDismiss: () -> Unit) {
+    val title = tx(if (catalog.kind == McpCatalogKind.RESOURCES) "MCP resources" else "MCP prompts")
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("$title · ${catalog.serverName}", color = Ink, fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                when {
+                    catalog.loading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Accent, strokeWidth = 2.dp)
+                        Text(tx("Loading MCP catalog…"), color = Ink)
+                    }
+                    catalog.error != null -> Text(catalog.error, color = Color(0xFFB3261E))
+                    catalog.kind == McpCatalogKind.RESOURCES && catalog.resources.isEmpty() ->
+                        Text(tx("This server did not advertise any resources."), color = Ink.copy(alpha = 0.65f))
+                    catalog.kind == McpCatalogKind.PROMPTS && catalog.prompts.isEmpty() ->
+                        Text(tx("This server did not advertise any prompts."), color = Ink.copy(alpha = 0.65f))
+                    catalog.kind == McpCatalogKind.RESOURCES -> catalog.resources.forEach { resource ->
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(resource.name, color = Ink, fontWeight = FontWeight.Medium)
+                            Text(resource.uri, color = Ink.copy(alpha = 0.65f), fontSize = 11.sp)
+                            if (resource.mimeType.isNotBlank()) Text(resource.mimeType, color = Ink.copy(alpha = 0.55f), fontSize = 11.sp)
+                            if (resource.description.isNotBlank()) Text(resource.description, color = Ink.copy(alpha = 0.72f), fontSize = 12.sp)
+                        }
+                    }
+                    else -> catalog.prompts.forEach { prompt ->
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(prompt.name, color = Ink, fontWeight = FontWeight.Medium)
+                            if (prompt.description.isNotBlank()) Text(prompt.description, color = Ink.copy(alpha = 0.72f), fontSize = 12.sp)
+                            if (prompt.arguments.isNotEmpty()) {
+                                val argumentNames = prompt.arguments.joinToString(", ") { argument ->
+                                    argument.name + if (argument.required) " *" else ""
+                                }
+                                Text("${tx("Arguments")}: $argumentNames", color = Ink.copy(alpha = 0.6f), fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(tx("Close")) }
+        },
+        containerColor = AriCard
+    )
+}
+
 @Composable
 private fun McpOAuthFields(draft: McpServerDraft) {
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(13.dp)) {
