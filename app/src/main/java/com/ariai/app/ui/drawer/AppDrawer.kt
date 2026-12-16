@@ -57,6 +57,61 @@ private sealed interface DrawerRow {
     data class ChatRow(val chat: Chat) : DrawerRow
 }
 
+/** Builds the visible drawer rows: pinned, then folders, then date buckets. Pure and cheap to recompute. */
+private fun buildDrawerRows(chats: List<Chat>, query: String, contentMatchIds: Set<String>): List<DrawerRow> {
+    // Older databases may contain malformed chat rows. They must never produce a `chat/` route.
+    val validChats = chats.filter { it.id.isNotBlank() }
+    val filtered = if (query.isBlank()) validChats else validChats.filter { it.title.contains(query, ignoreCase = true) || it.id in contentMatchIds }
+    val out = mutableListOf<DrawerRow>()
+    val pinned = filtered.filter { it.isPinned }
+    if (pinned.isNotEmpty()) {
+        out += DrawerRow.Header("header:pinned", tx(ChatDateBucket.PINNED.labelKey))
+        pinned.forEach { out += DrawerRow.ChatRow(it) }
+    }
+    val rest = filtered.filterNot { it.isPinned }.sortedByDescending { it.updatedAt }
+    val chatsByFolder = rest.filter { !it.folder.isNullOrBlank() }
+        .groupBy { it.folder?.trim().orEmpty().lowercase() }
+    val folderLabels = chatsByFolder.mapValues { (_, group) -> group.first().folder?.trim().orEmpty() }
+    folderLabels.keys.sorted().forEach { folderKey ->
+        val folder = folderLabels.getValue(folderKey)
+        val group = chatsByFolder.getValue(folderKey)
+        out += DrawerRow.Header("header:folder:$folder", folder)
+        group.forEach { out += DrawerRow.ChatRow(it) }
+    }
+    val unfiledByBucket = rest.filter { it.folder.isNullOrBlank() }
+        .groupBy { chatDateBucket(it.updatedAt) }
+    ChatDateBucket.values().filter { it != ChatDateBucket.PINNED }.forEach { bucket ->
+        val group = unfiledByBucket[bucket].orEmpty()
+        if (group.isNotEmpty()) {
+            out += DrawerRow.Header("header:${bucket.name.lowercase()}", tx(bucket.labelKey))
+            group.forEach { out += DrawerRow.ChatRow(it) }
+        }
+    }
+    out
+}
+
+@Composable
+private fun DrawerBrandHeader() {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(15.dp))
+                .background(Brush.linearGradient(listOf(AriMenuMintStart, AriMenuBlueStart))),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = AriMenuInk, modifier = Modifier.size(21.dp))
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text("AriAi", color = Ink, fontWeight = FontWeight.Bold, fontSize = 19.sp)
+            Text(tx("Your AI, your way"), color = AriMuted, fontSize = 11.sp)
+        }
+        Box(Modifier.size(8.dp).clip(CircleShape).background(AriMuted.copy(alpha = 0.55f)))
+    }
+}
+
 /**
  * Side drawer with searchable, date- and folder-grouped conversations, a local profile/provider card,
  * and compact navigation to the app's main areas.
@@ -89,57 +144,12 @@ fun ColumnScope.AppDrawerContent(
     }
 
     val rows: List<DrawerRow> = remember(chats, query, contentMatchIds, UiLang.code) {
-        // Older databases may contain malformed chat rows. They must never produce a `chat/` route.
-        val validChats = chats.filter { it.id.isNotBlank() }
-        val filtered = if (query.isBlank()) validChats else validChats.filter { it.title.contains(query, ignoreCase = true) || it.id in contentMatchIds }
-        val out = mutableListOf<DrawerRow>()
-        val pinned = filtered.filter { it.isPinned }
-        if (pinned.isNotEmpty()) {
-            out += DrawerRow.Header("header:pinned", tx(ChatDateBucket.PINNED.labelKey))
-            pinned.forEach { out += DrawerRow.ChatRow(it) }
-        }
-        val rest = filtered.filterNot { it.isPinned }.sortedByDescending { it.updatedAt }
-        val chatsByFolder = rest.filter { !it.folder.isNullOrBlank() }
-            .groupBy { it.folder?.trim().orEmpty().lowercase() }
-        val folderLabels = chatsByFolder.mapValues { (_, group) -> group.first().folder?.trim().orEmpty() }
-        folderLabels.keys.sorted().forEach { folderKey ->
-            val folder = folderLabels.getValue(folderKey)
-            val group = chatsByFolder.getValue(folderKey)
-            out += DrawerRow.Header("header:folder:$folder", folder)
-            group.forEach { out += DrawerRow.ChatRow(it) }
-        }
-        val unfiledByBucket = rest.filter { it.folder.isNullOrBlank() }
-            .groupBy { chatDateBucket(it.updatedAt) }
-        ChatDateBucket.values().filter { it != ChatDateBucket.PINNED }.forEach { bucket ->
-            val group = unfiledByBucket[bucket].orEmpty()
-            if (group.isNotEmpty()) {
-                out += DrawerRow.Header("header:${bucket.name.lowercase()}", tx(bucket.labelKey))
-                group.forEach { out += DrawerRow.ChatRow(it) }
-            }
-        }
-        out
+        buildDrawerRows(chats, query, contentMatchIds)
     }
 
     Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
 
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Box(
-            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(15.dp))
-                .background(Brush.linearGradient(listOf(AriMenuMintStart, AriMenuBlueStart))),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = AriMenuInk, modifier = Modifier.size(21.dp))
-        }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text("AriAi", color = Ink, fontWeight = FontWeight.Bold, fontSize = 19.sp)
-            Text(tx("Your AI, your way"), color = AriMuted, fontSize = 11.sp)
-        }
-        Box(Modifier.size(8.dp).clip(CircleShape).background(AriMuted.copy(alpha = 0.55f)))
-    }
+    DrawerBrandHeader()
 
     Button(
         onClick = onNewChat,
