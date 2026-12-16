@@ -273,26 +273,30 @@ internal class AgentStepStreamAccumulator(private val providerType: ProviderType
             val parts = candidate.optJSONObject("content")?.optJSONArray("parts") ?: continue
             for (partIndex in 0 until parts.length()) {
                 val part = parts.optJSONObject(partIndex) ?: continue
-                val chunk = if (part.optBoolean("thought", false)) "" else part.optString("text")
-                if (chunk.isNotEmpty()) {
-                    text.append(chunk)
-                    receivedText.append(chunk)
-                }
-                val function = part.optJSONObject("functionCall") ?: part.optJSONObject("function_call") ?: continue
-                val name = function.optString("name")
-                val id = function.optString("id")
-                val key = "gemini:$candidateIndex:$partIndex"
-                val builder = toolCalls.getOrPut(key) { ToolCallBuilder() }
-                if (name.isNotBlank() && builder.name.isEmpty()) builder.name.append(name)
-                if (id.isNotBlank() && builder.id.isEmpty()) builder.id.append(id)
-                val arguments = function.opt("args") ?: function.opt("arguments")
-                when (arguments) {
-                    is JSONObject -> builder.appendArguments(arguments)
-                    is String -> builder.arguments.append(arguments)
-                }
+                receivedText.append(consumeGeminiPart(part, "gemini:$candidateIndex:$partIndex"))
             }
         }
         return receivedText.toString()
+    }
+
+    /** Appends one Gemini part's visible text and any function call it carries. Returns the visible text. */
+    private fun consumeGeminiPart(part: JSONObject, key: String): String {
+        val chunk = if (part.optBoolean("thought", false)) "" else part.optString("text")
+        if (chunk.isNotEmpty()) text.append(chunk)
+        val function = part.optJSONObject("functionCall") ?: part.optJSONObject("function_call") ?: return chunk
+        mergeGeminiFunctionCall(toolCalls.getOrPut(key) { ToolCallBuilder() }, function)
+        return chunk
+    }
+
+    private fun mergeGeminiFunctionCall(builder: ToolCallBuilder, function: JSONObject) {
+        val name = function.optString("name")
+        val id = function.optString("id")
+        if (name.isNotBlank() && builder.name.isEmpty()) builder.name.append(name)
+        if (id.isNotBlank() && builder.id.isEmpty()) builder.id.append(id)
+        when (val arguments = function.opt("args") ?: function.opt("arguments")) {
+            is JSONObject -> builder.appendArguments(arguments)
+            is String -> builder.arguments.append(arguments)
+        }
     }
 
     private fun streamText(value: Any?): String = when (value) {
