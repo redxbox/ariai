@@ -79,6 +79,50 @@ private val Ink: Color @Composable @ReadOnlyComposable get() = AriInk
 private val Muted: Color @Composable @ReadOnlyComposable get() = AriMuted
 private val PageBg: Color @Composable @ReadOnlyComposable get() = AriPaper
 @OptIn(ExperimentalMaterial3Api::class)
+/** Builds the speech intent: Persian or English, with Android 14+ language switching. */
+private fun buildVoiceRecognitionIntent(): android.content.Intent {
+    val preferredSpeechLanguage = if (
+        UiLang.code == "fa" || java.util.Locale.getDefault().language == "fa"
+    ) {
+        "fa-IR"
+    } else {
+        "en-US"
+    }
+    return android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, preferredSpeechLanguage)
+
+        // The UI can be English while the spoken language is Persian. Let Android 14+ switch
+        // between both supported languages instead of forcing the recognizer to transcribe English.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val voiceLanguages = arrayListOf("fa-IR", "en-US")
+            putExtra(android.speech.RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+            putStringArrayListExtra(
+                android.speech.RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,
+                voiceLanguages
+            )
+            putExtra(
+                android.speech.RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH,
+                android.speech.RecognizerIntent.LANGUAGE_SWITCH_BALANCED
+            )
+            putStringArrayListExtra(
+                android.speech.RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
+                voiceLanguages
+            )
+        }
+    }
+}
+
+/** Maps a SpeechRecognizer error code to the message shown to the user. */
+private fun voiceErrorReason(error: Int): String = when (error) {
+    6, 7 -> "No speech was heard. Tap the mic and try again."
+    1, 2, 4 -> "Voice input needs an internet connection on this device."
+    8 -> "The speech recognizer is busy. Try again in a moment."
+    9 -> "Microphone permission is needed for voice input."
+    12, 13 -> "This speech language is not installed on this device."
+    else -> "Voice input stopped. Try again."
+}
+
 @Composable
 fun NewChatScreen(
     chat: Chat?,
@@ -193,15 +237,7 @@ fun NewChatScreen(
                 }
                 listening = false
                 // Any text heard so far is already in the box. Tell the user why it stopped.
-                val reason = when (error) {
-                    6, 7 -> "No speech was heard. Tap the mic and try again."
-                    1, 2, 4 -> "Voice input needs an internet connection on this device."
-                    8 -> "The speech recognizer is busy. Try again in a moment."
-                    9 -> "Microphone permission is needed for voice input."
-                    12, 13 -> "This speech language is not installed on this device."
-                    else -> "Voice input stopped. Try again."
-                }
-                android.widget.Toast.makeText(voiceContext, tx(reason), android.widget.Toast.LENGTH_LONG).show()
+                android.widget.Toast.makeText(voiceContext, tx(voiceErrorReason(error)), android.widget.Toast.LENGTH_LONG).show()
             }
             override fun onReadyForSpeech(params: android.os.Bundle?) {}
             override fun onBeginningOfSpeech() {}
@@ -210,36 +246,7 @@ fun NewChatScreen(
             override fun onEndOfSpeech() {}
             override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
         })
-        val preferredSpeechLanguage = if (
-            UiLang.code == "fa" || java.util.Locale.getDefault().language == "fa"
-        ) {
-            "fa-IR"
-        } else {
-            "en-US"
-        }
-        val recognitionIntent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, preferredSpeechLanguage)
-
-            // The UI can be English while the spoken language is Persian. Let Android 14+ switch
-            // between both supported languages instead of forcing the recognizer to transcribe English.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val voiceLanguages = arrayListOf("fa-IR", "en-US")
-                putExtra(android.speech.RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
-                putStringArrayListExtra(
-                    android.speech.RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,
-                    voiceLanguages
-                )
-                putExtra(
-                    android.speech.RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH,
-                    android.speech.RecognizerIntent.LANGUAGE_SWITCH_BALANCED
-                )
-                putStringArrayListExtra(
-                    android.speech.RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
-                    voiceLanguages
-                )
-            }
-        }
+        val recognitionIntent = buildVoiceRecognitionIntent()
         engine.startListening(recognitionIntent)
         listening = true
     }
