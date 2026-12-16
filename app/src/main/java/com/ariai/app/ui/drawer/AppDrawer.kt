@@ -87,7 +87,7 @@ private fun buildDrawerRows(chats: List<Chat>, query: String, contentMatchIds: S
             group.forEach { out += DrawerRow.ChatRow(it) }
         }
     }
-    out
+    return out
 }
 
 @Composable
