@@ -204,6 +204,17 @@ private fun canAuthenticateSensitiveSettings(activity: FragmentActivity): Boolea
         androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS
 
 /** Up to six recently used assistant models, most recent first, for the picker's recent group. */
+/** Outcome of one biometric prompt for the protected settings screens. */
+private class ProtectedAccess(val authenticated: Boolean, val error: String?)
+
+/** Runs the biometric prompt when the device supports it, and reports either access or the reason it failed. */
+private suspend fun promptProtectedSettingsAccess(activity: FragmentActivity?): ProtectedAccess = when {
+    activity == null || !canAuthenticateSensitiveSettings(activity) ->
+        ProtectedAccess(false, tx("Biometric authentication is unavailable."))
+    authenticateSensitiveSettings(activity) -> ProtectedAccess(true, null)
+    else -> ProtectedAccess(false, tx("Authentication was cancelled or failed."))
+}
+
 private fun recentModelKeysOf(messageStats: List<com.ariai.app.data.local.MessageStatRow>): List<String> =
     messageStats.asSequence()
         .filter { it.role == "assistant" && !it.modelId.isNullOrBlank() }
@@ -318,29 +329,13 @@ fun AppRoot(viewModel: AppViewModel) {
     val fontSize by viewModel.fontSize.collectAsStateWithLifecycle()
 
     LaunchedEffect(biometricLockEnabled, isProtectedSettingsRoute, biometricAuthAttempt) {
-        when {
-            !biometricLockEnabled -> {
-                protectedSettingsAuthenticated = false
-                biometricAuthError = null
-            }
-            !isProtectedSettingsRoute -> {
-                protectedSettingsAuthenticated = false
-                biometricAuthError = null
-            }
-            !protectedSettingsAuthenticated -> {
-                val activity = context as? FragmentActivity
-                if (activity == null || !canAuthenticateSensitiveSettings(activity)) {
-                    biometricAuthError = tx("Biometric authentication is unavailable.")
-                } else {
-                    biometricAuthError = null
-                    if (authenticateSensitiveSettings(activity)) {
-                        protectedSettingsAuthenticated = true
-                        biometricAuthError = null
-                    } else {
-                        biometricAuthError = tx("Authentication was cancelled or failed.")
-                    }
-                }
-            }
+        if (!biometricLockEnabled || !isProtectedSettingsRoute) {
+            protectedSettingsAuthenticated = false
+            biometricAuthError = null
+        } else if (!protectedSettingsAuthenticated) {
+            val access = promptProtectedSettingsAccess(context as? FragmentActivity)
+            protectedSettingsAuthenticated = access.authenticated
+            biometricAuthError = access.error
         }
     }
 
