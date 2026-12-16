@@ -37,31 +37,37 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 internal fun hasUnexecutedToolCalls(json: JSONObject, providerType: ProviderType): Boolean = when (providerType) {
-    ProviderType.GEMINI -> {
-        val candidates = json.optJSONArray("candidates")
-        (0 until (candidates?.length() ?: 0)).any { candidateIndex ->
-            val parts = candidates?.optJSONObject(candidateIndex)?.optJSONObject("content")?.optJSONArray("parts")
-            (0 until (parts?.length() ?: 0)).any { partIndex ->
-                val part = parts?.optJSONObject(partIndex)
-                part?.has("functionCall") == true || part?.has("function_call") == true
-            }
+    ProviderType.GEMINI -> geminiHasFunctionCall(json)
+    ProviderType.ANTHROPIC -> anthropicHasToolUse(json)
+    else -> openAiHasToolCall(json)
+}
+
+private fun geminiHasFunctionCall(json: JSONObject): Boolean {
+    val candidates = json.optJSONArray("candidates")
+    return (0 until (candidates?.length() ?: 0)).any { candidateIndex ->
+        val parts = candidates?.optJSONObject(candidateIndex)?.optJSONObject("content")?.optJSONArray("parts")
+        (0 until (parts?.length() ?: 0)).any { partIndex ->
+            val part = parts?.optJSONObject(partIndex)
+            part?.has("functionCall") == true || part?.has("function_call") == true
         }
     }
-    ProviderType.ANTHROPIC -> {
-        val block = json.optJSONObject("content_block")
-        val blocks = json.optJSONArray("content")
-        json.optString("type") == "content_block_start" && block?.optString("type") == "tool_use" ||
-            (0 until (blocks?.length() ?: 0)).any { index -> blocks?.optJSONObject(index)?.optString("type") == "tool_use" }
-    }
-    else -> {
-        val choices = json.optJSONArray("choices")
-        (0 until (choices?.length() ?: 0)).any { index ->
-            val choice = choices?.optJSONObject(index) ?: return@any false
-            val delta = choice.optJSONObject("delta")
-            val message = choice.optJSONObject("message")
-            val tools = delta?.optJSONArray("tool_calls") ?: message?.optJSONArray("tool_calls")
-            (tools?.length() ?: 0) > 0 || delta?.has("function_call") == true || message?.has("function_call") == true
-        }
+}
+
+private fun anthropicHasToolUse(json: JSONObject): Boolean {
+    val block = json.optJSONObject("content_block")
+    val blocks = json.optJSONArray("content")
+    return json.optString("type") == "content_block_start" && block?.optString("type") == "tool_use" ||
+        (0 until (blocks?.length() ?: 0)).any { index -> blocks?.optJSONObject(index)?.optString("type") == "tool_use" }
+}
+
+private fun openAiHasToolCall(json: JSONObject): Boolean {
+    val choices = json.optJSONArray("choices")
+    return (0 until (choices?.length() ?: 0)).any { index ->
+        val choice = choices?.optJSONObject(index) ?: return@any false
+        val delta = choice.optJSONObject("delta")
+        val message = choice.optJSONObject("message")
+        val tools = delta?.optJSONArray("tool_calls") ?: message?.optJSONArray("tool_calls")
+        (tools?.length() ?: 0) > 0 || delta?.has("function_call") == true || message?.has("function_call") == true
     }
 }
 
