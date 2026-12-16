@@ -56,6 +56,96 @@ import kotlinx.coroutines.launch
 
 // Provider list, model details, and row composables for the model picker workspace.
 
+/** Top bar of the details pane: back, provider identity, and the overflow menu. */
+@Composable
+private fun ModelDetailsHeader(
+    provider: Provider?,
+    isAllModels: Boolean,
+    displayedModelCount: Int,
+    checkingConnection: Boolean,
+    onBack: () -> Unit,
+    onCheckConnection: () -> Unit,
+    onAddProvider: () -> Unit,
+    onManageProviders: () -> Unit
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        IconButton(
+            onClick = onBack,
+            modifier = Modifier.size(44.dp).testTag("model-picker-back")
+        ) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tx("Back"), tint = AriInk)
+        }
+        ProviderBadge(provider = provider, isAllModels = isAllModels, selected = true, size = 36.dp)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                if (isAllModels) tx("All models") else provider?.name.orEmpty(),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AriInk,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                modelCountLabel(displayedModelCount),
+                fontSize = 10.sp,
+                color = AriMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("model-picker-selected-count")
+            )
+        }
+        Box {
+            IconButton(
+                onClick = { menuExpanded = true },
+                modifier = Modifier.size(44.dp).testTag("model-picker-overflow")
+            ) {
+                Icon(Icons.Default.MoreVert, contentDescription = tx("More"), tint = AriInk)
+            }
+            val menuShape = RoundedCornerShape(18.dp)
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+                modifier = Modifier.background(AriCard, menuShape).then(paperPopupModifier(menuShape))
+            ) {
+                if (provider != null) {
+                    DropdownMenuItem(
+                        text = { Text(if (checkingConnection) tx("Checking…") else tx("Check connection")) },
+                        leadingIcon = {
+                            if (checkingConnection) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = AriAccent)
+                            } else {
+                                Icon(Icons.Default.NetworkCheck, contentDescription = null, tint = AriAccent)
+                            }
+                        },
+                        enabled = !checkingConnection,
+                        onClick = {
+                            menuExpanded = false
+                            onCheckConnection()
+                        }
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text(tx("Add provider")) },
+                    leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, tint = AriAccent) },
+                    modifier = Modifier.testTag("model-picker-add-menu"),
+                    onClick = { menuExpanded = false; onAddProvider() }
+                )
+                DropdownMenuItem(
+                    text = { Text(tx("Manage providers & models")) },
+                    leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null, tint = AriAccent) },
+                    modifier = Modifier.testTag("model-picker-manage-menu"),
+                    onClick = { menuExpanded = false; onManageProviders() }
+                )
+            }
+        }
+    }
+}
+
 @Composable
 internal fun ModelDetailsPane(
     modifier: Modifier = Modifier,
@@ -85,104 +175,43 @@ internal fun ModelDetailsPane(
     onCheckProvider: suspend (Provider) -> ConnectionResult,
     onDismiss: () -> Unit
 ) {
-    var menuExpanded by remember { mutableStateOf(false) }
     var checkingConnection by remember(provider?.id) { mutableStateOf(false) }
     var connectionResult by remember(provider?.id) { mutableStateOf<ConnectionResult?>(null) }
     val scope = rememberCoroutineScope()
     val displayedModelCount = if (isAllModels) totalModelCount else provider?.models?.size ?: 0
+    val checkConnection: () -> Unit = {
+        provider?.let { current ->
+            connectionResult = null
+            checkingConnection = true
+            scope.launch {
+                try {
+                    connectionResult = onCheckProvider(current)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    connectionResult = ConnectionResult.Failed(
+                        tx("Could not connect"),
+                        error.message?.take(180) ?: tx("Check your connection, or the Base URL.")
+                    )
+                } finally {
+                    checkingConnection = false
+                }
+            }
+        }
+    }
 
     PickerPanelSurface(modifier = modifier.testTag("model-picker-details-pane")) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 8.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                IconButton(
-                    onClick = { if (isAllModels) onDismiss() else onSelectProvider(null) },
-                    modifier = Modifier.size(44.dp).testTag("model-picker-back")
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tx("Back"), tint = AriInk)
-                }
-                ProviderBadge(provider = provider, isAllModels = isAllModels, selected = true, size = 36.dp)
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        if (isAllModels) tx("All models") else provider?.name.orEmpty(),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = AriInk,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        modelCountLabel(displayedModelCount),
-                        fontSize = 10.sp,
-                        color = AriMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("model-picker-selected-count")
-                    )
-                }
-                Box {
-                    IconButton(
-                        onClick = { menuExpanded = true },
-                        modifier = Modifier.size(44.dp).testTag("model-picker-overflow")
-                    ) {
-                        Icon(Icons.Default.MoreVert, contentDescription = tx("More"), tint = AriInk)
-                    }
-                    val menuShape = RoundedCornerShape(18.dp)
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false },
-                        modifier = Modifier.background(AriCard, menuShape).then(paperPopupModifier(menuShape))
-                    ) {
-                        if (provider != null) {
-                            DropdownMenuItem(
-                                text = { Text(if (checkingConnection) tx("Checking…") else tx("Check connection")) },
-                                leadingIcon = {
-                                    if (checkingConnection) {
-                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = AriAccent)
-                                    } else {
-                                        Icon(Icons.Default.NetworkCheck, contentDescription = null, tint = AriAccent)
-                                    }
-                                },
-                                enabled = !checkingConnection,
-                                onClick = {
-                                    menuExpanded = false
-                                    connectionResult = null
-                                    checkingConnection = true
-                                    scope.launch {
-                                        try {
-                                            connectionResult = onCheckProvider(provider)
-                                        } catch (cancelled: CancellationException) {
-                                            throw cancelled
-                                        } catch (error: Exception) {
-                                            connectionResult = ConnectionResult.Failed(
-                                                tx("Could not connect"),
-                                                error.message?.take(180) ?: tx("Check your connection, or the Base URL.")
-                                            )
-                                        } finally {
-                                            checkingConnection = false
-                                        }
-                                    }
-                                }
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text(tx("Add provider")) },
-                            leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, tint = AriAccent) },
-                            modifier = Modifier.testTag("model-picker-add-menu"),
-                            onClick = { menuExpanded = false; onAddProvider() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(tx("Manage providers & models")) },
-                            leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null, tint = AriAccent) },
-                            modifier = Modifier.testTag("model-picker-manage-menu"),
-                            onClick = { menuExpanded = false; onManageProviders() }
-                        )
-                    }
-                }
-            }
+            ModelDetailsHeader(
+                provider = provider,
+                isAllModels = isAllModels,
+                displayedModelCount = displayedModelCount,
+                checkingConnection = checkingConnection,
+                onBack = { if (isAllModels) onDismiss() else onSelectProvider(null) },
+                onCheckConnection = checkConnection,
+                onAddProvider = onAddProvider,
+                onManageProviders = onManageProviders
+            )
 
             OutlinedTextField(
                 value = query,
