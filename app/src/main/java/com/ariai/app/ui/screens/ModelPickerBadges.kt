@@ -162,31 +162,7 @@ internal fun PickerGroupHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            when (mark) {
-                PickerGroupMark.FAVORITES -> Surface(
-                    modifier = Modifier.size(26.dp),
-                    shape = CircleShape,
-                    color = AriTint
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Favorite, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
-                    }
-                }
-                PickerGroupMark.RECENT -> Surface(
-                    modifier = Modifier.size(26.dp),
-                    shape = CircleShape,
-                    color = AriTileBlue
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.History, contentDescription = null, tint = AriMenuInk, modifier = Modifier.size(14.dp))
-                    }
-                }
-                is PickerGroupMark.BRAND -> ProviderBrandMark(
-                    type = providerTypeForFamily(mark.name),
-                    name = mark.name,
-                    size = 26.dp
-                )
-            }
+            PickerGroupMarkBadge(mark)
             Column(modifier = Modifier.widthIn(max = 220.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
                     title,
@@ -206,6 +182,35 @@ internal fun PickerGroupHeader(
                 modifier = Modifier.size(18.dp).rotate(arrowRotation).testTag("$headerTag-expand-arrow")
             )
         }
+    }
+}
+
+@Composable
+private fun PickerGroupMarkBadge(mark: PickerGroupMark) {
+    when (mark) {
+        PickerGroupMark.FAVORITES -> Surface(
+            modifier = Modifier.size(26.dp),
+            shape = CircleShape,
+            color = AriTint
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Favorite, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+            }
+        }
+        PickerGroupMark.RECENT -> Surface(
+            modifier = Modifier.size(26.dp),
+            shape = CircleShape,
+            color = AriTileBlue
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.History, contentDescription = null, tint = AriMenuInk, modifier = Modifier.size(14.dp))
+            }
+        }
+        is PickerGroupMark.BRAND -> ProviderBrandMark(
+            type = providerTypeForFamily(mark.name),
+            name = mark.name,
+            size = 26.dp
+        )
     }
 }
 
