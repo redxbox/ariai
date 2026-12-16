@@ -110,18 +110,7 @@ internal fun extractVideoFrames(videoBytes: ByteArray, name: String, frameCount:
                 // Centre of each equal slice of the video.
                 val timeUs = durationMs * 1000L * (2 * index + 1) / (2 * frameCount)
                 val frame = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: continue
-                val scaled = scaleToMaxEdge(frame, FRAME_MAX_EDGE)
-                val jpeg = ByteArrayOutputStream().also { scaled.compress(Bitmap.CompressFormat.JPEG, 80, it) }
-                if (scaled !== frame) scaled.recycle()
-                frame.recycle()
-                add(
-                    Attachment(
-                        type = AttachmentType.IMAGE,
-                        name = "$name (frame ${index + 1})",
-                        mimeType = "image/jpeg",
-                        base64Data = Base64.encodeToString(jpeg.toByteArray(), Base64.NO_WRAP)
-                    )
-                )
+                add(encodeVideoFrame(frame, "$name (frame ${index + 1})"))
             }
         }
     } catch (failure: Exception) {
@@ -130,6 +119,20 @@ internal fun extractVideoFrames(videoBytes: ByteArray, name: String, frameCount:
     } finally {
         retriever.release()
     }
+}
+
+/** Scales one decoded frame down, JPEG-encodes it, and releases both bitmaps it no longer needs. */
+private fun encodeVideoFrame(frame: Bitmap, label: String): Attachment {
+    val scaled = scaleToMaxEdge(frame, FRAME_MAX_EDGE)
+    val jpeg = ByteArrayOutputStream().also { scaled.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+    if (scaled !== frame) scaled.recycle()
+    frame.recycle()
+    return Attachment(
+        type = AttachmentType.IMAGE,
+        name = label,
+        mimeType = "image/jpeg",
+        base64Data = Base64.encodeToString(jpeg.toByteArray(), Base64.NO_WRAP)
+    )
 }
 
 private fun scaleToMaxEdge(bitmap: Bitmap, maxEdge: Int): Bitmap {
@@ -152,74 +155,21 @@ internal fun decodeToMonoPcm(audioBytes: ByteArray, maxSeconds: Int = AUDIO_MAX_
     var codec: MediaCodec? = null
     return try {
         extractor.setDataSource(ByteArrayMediaDataSource(audioBytes))
-        var trackIndex = -1
-        var trackFormat: MediaFormat? = null
-        for (index in 0 until extractor.trackCount) {
-            val format = extractor.getTrackFormat(index)
-            if (format.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
-                trackIndex = index
-                trackFormat = format
-                break
-            }
-        }
-        val inputFormat = trackFormat ?: return null
-        extractor.selectTrack(trackIndex)
-        val mime = inputFormat.getString(MediaFormat.KEY_MIME) ?: return null
-        inputFormat.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+        val track = findAudioTrack(extractor) ?: return null
+        extractor.selectTrack(track.index)
+        val mime = track.format.getString(MediaFormat.KEY_MIME) ?: return null
+        track.format.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
         val decoder = MediaCodec.createDecoderByType(mime)
         codec = decoder
-        decoder.configure(inputFormat, null, null, 0)
+        decoder.configure(track.format, null, null, 0)
         decoder.start()
 
-        var resampler: MonoResampler? = null
-        var channels = 1
-        val info = MediaCodec.BufferInfo()
-        var inputDone = false
-        var outputDone = false
-        while (!outputDone) {
-            if (!inputDone) {
-                val inputIndex = decoder.dequeueInputBuffer(10_000)
-                if (inputIndex >= 0) {
-                    val buffer = decoder.getInputBuffer(inputIndex) ?: return null
-                    val size = extractor.readSampleData(buffer, 0)
-                    if (size < 0) {
-                        decoder.queueInputBuffer(inputIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                        inputDone = true
-                    } else {
-                        decoder.queueInputBuffer(inputIndex, 0, size, extractor.sampleTime, 0)
-                        extractor.advance()
-                    }
-                }
-            }
-            when (val outputIndex = decoder.dequeueOutputBuffer(info, 10_000)) {
-                MediaCodec.INFO_TRY_AGAIN_LATER, MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED -> Unit
-                MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                    val outputFormat = decoder.outputFormat
-                    val sourceRate = outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                    channels = outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
-                    resampler = MonoResampler(sourceRate, maxSeconds.toLong() * AUDIO_TARGET_RATE)
-                }
-                else -> if (outputIndex >= 0) {
-                    val output = decoder.getOutputBuffer(outputIndex)
-                    val target = resampler
-                    if (output != null && target != null && info.size > 0) {
-                        output.position(info.offset)
-                        output.limit(info.offset + info.size)
-                        val shorts = output.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                        while (shorts.remaining() >= channels && !target.isFull) {
-                            var sum = 0
-                            repeat(channels) { sum += shorts.get().toInt() }
-                            target.push(sum / channels)
-                        }
-                    }
-                    decoder.releaseOutputBuffer(outputIndex, false)
-                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0 || resampler?.isFull == true) {
-                        outputDone = true
-                    }
-                }
-            }
+        val state = PcmDecodeState(maxSeconds)
+        while (!state.outputDone) {
+            if (!state.feedInput(extractor, decoder)) return null
+            state.drainOutput(decoder, decoder.dequeueOutputBuffer(state.info, 10_000))
         }
-        val finished = resampler ?: return null
+        val finished = state.resampler ?: return null
         DecodedPcm(finished.finish(), finished.targetRate)
     } catch (failure: Exception) {
         com.ariai.app.util.AppLog.warn(failure, "decode audio for model")
@@ -228,6 +178,79 @@ internal fun decodeToMonoPcm(audioBytes: ByteArray, maxSeconds: Int = AUDIO_MAX_
         runCatching { codec?.stop() }
         runCatching { codec?.release() }
         extractor.release()
+    }
+}
+
+private class AudioTrack(val index: Int, val format: MediaFormat)
+
+private fun findAudioTrack(extractor: MediaExtractor): AudioTrack? {
+    for (index in 0 until extractor.trackCount) {
+        val format = extractor.getTrackFormat(index)
+        if (format.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) return AudioTrack(index, format)
+    }
+    return null
+}
+
+/** Mutable state of one decode run: which input is done, the decoder's output layout, and the resampler. */
+private class PcmDecodeState(private val maxSeconds: Int) {
+    var resampler: MonoResampler? = null
+    var outputDone = false
+    val info = MediaCodec.BufferInfo()
+    private var channels = 1
+    private var inputDone = false
+
+    /** Queues the next compressed sample. Returns false when the decoder has no buffer to write into. */
+    fun feedInput(extractor: MediaExtractor, decoder: MediaCodec): Boolean {
+        if (inputDone) return true
+        val inputIndex = decoder.dequeueInputBuffer(10_000)
+        if (inputIndex < 0) return true
+        val buffer = decoder.getInputBuffer(inputIndex) ?: return false
+        val size = extractor.readSampleData(buffer, 0)
+        if (size < 0) {
+            decoder.queueInputBuffer(inputIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+            inputDone = true
+        } else {
+            decoder.queueInputBuffer(inputIndex, 0, size, extractor.sampleTime, 0)
+            extractor.advance()
+        }
+        return true
+    }
+
+    fun drainOutput(decoder: MediaCodec, outputIndex: Int) {
+        when (outputIndex) {
+            MediaCodec.INFO_TRY_AGAIN_LATER, MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED -> Unit
+            MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> onFormatChanged(decoder.outputFormat)
+            else -> if (outputIndex >= 0) onOutput(decoder, outputIndex)
+        }
+    }
+
+    private fun onFormatChanged(outputFormat: MediaFormat) {
+        val sourceRate = outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+        channels = outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+        resampler = MonoResampler(sourceRate, maxSeconds.toLong() * AUDIO_TARGET_RATE)
+    }
+
+    private fun onOutput(decoder: MediaCodec, outputIndex: Int) {
+        val output = decoder.getOutputBuffer(outputIndex)
+        val target = resampler
+        if (output != null && target != null && info.size > 0) {
+            output.position(info.offset)
+            output.limit(info.offset + info.size)
+            pushMonoSamples(output.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer(), target)
+        }
+        decoder.releaseOutputBuffer(outputIndex, false)
+        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0 || resampler?.isFull == true) {
+            outputDone = true
+        }
+    }
+
+    /** Averages each interleaved frame of [shorts] down to one mono sample. */
+    private fun pushMonoSamples(shorts: java.nio.ShortBuffer, target: MonoResampler) {
+        while (shorts.remaining() >= channels && !target.isFull) {
+            var sum = 0
+            repeat(channels) { sum += shorts.get().toInt() }
+            target.push(sum / channels)
+        }
     }
 }
 
