@@ -18,35 +18,51 @@ internal fun activeContext(all: List<ChatMessage>): Pair<String?, List<ChatMessa
     return summary to after
 }
 
+/** Characters left for the summary source. Every accepted piece of text spends from it. */
+private class CharBudget(var remaining: Int) {
+    val exhausted: Boolean get() = remaining <= 0
+
+    /** Returns at most the remaining budget of [text], and charges what was returned. */
+    fun take(text: String): String = text.take(remaining).also { remaining -= it.length }
+}
+
 internal fun summarySafeHistory(history: List<ChatMessage>): List<ChatMessage> {
-    var remainingChars = MAX_SUMMARY_SOURCE_CHARS
-    val newestFirst = history.asReversed().mapNotNull { message ->
-        if (remainingChars <= 0) return@mapNotNull null
-        val content = message.content.take(remainingChars)
-        remainingChars -= content.length
-        val textAttachments = mutableListOf<Attachment>()
-        for (attachment in message.attachments) {
-            val attachmentText = attachment.textContent ?: continue
-            if (remainingChars <= 0) break
-            val accepted = attachmentText.take(remainingChars)
-            remainingChars -= accepted.length
-            if (accepted.isNotBlank()) {
-                textAttachments += attachment.copy(textContent = accepted, base64Data = null, uri = null)
-            }
-        }
-        val omittedMedia = message.attachments.filter {
-            it.type == AttachmentType.IMAGE || it.type == AttachmentType.VIDEO || it.type == AttachmentType.AUDIO
-        }
-        val mediaNote = omittedMedia.joinToString(separator = "\n") { attachment ->
-            "[A ${attachment.type.name.lowercase()} attachment named ${attachment.name} was omitted from this summary request.]"
-        }.take(remainingChars)
-        remainingChars -= mediaNote.length
-        val safeContent = listOf(content, mediaNote).filter { it.isNotBlank() }.joinToString("\n")
-        if (safeContent.isBlank() && textAttachments.isEmpty()) return@mapNotNull null
-        message.copy(content = safeContent, attachments = textAttachments)
-    }
+    val budget = CharBudget(MAX_SUMMARY_SOURCE_CHARS)
+    val newestFirst = history.asReversed().mapNotNull { message -> summarySafeMessage(message, budget) }
     return newestFirst.asReversed()
 }
+
+private fun summarySafeMessage(message: ChatMessage, budget: CharBudget): ChatMessage? {
+    if (budget.exhausted) return null
+    val content = budget.take(message.content)
+    val textAttachments = textAttachmentsWithin(message.attachments, budget)
+    val mediaNote = budget.take(omittedMediaNote(message.attachments))
+    val safeContent = listOf(content, mediaNote).filter { it.isNotBlank() }.joinToString("\n")
+    if (safeContent.isBlank() && textAttachments.isEmpty()) return null
+    return message.copy(content = safeContent, attachments = textAttachments)
+}
+
+/** Text attachments that fit the budget, with media payloads stripped. */
+private fun textAttachmentsWithin(attachments: List<Attachment>, budget: CharBudget): List<Attachment> {
+    val textAttachments = mutableListOf<Attachment>()
+    for (attachment in attachments) {
+        val attachmentText = attachment.textContent ?: continue
+        if (budget.exhausted) break
+        val accepted = budget.take(attachmentText)
+        if (accepted.isNotBlank()) {
+            textAttachments += attachment.copy(textContent = accepted, base64Data = null, uri = null)
+        }
+    }
+    return textAttachments
+}
+
+/** One line per image, video or audio attachment that the summary request cannot send. */
+private fun omittedMediaNote(attachments: List<Attachment>): String =
+    attachments.filter {
+        it.type == AttachmentType.IMAGE || it.type == AttachmentType.VIDEO || it.type == AttachmentType.AUDIO
+    }.joinToString(separator = "\n") { attachment ->
+        "[A ${attachment.type.name.lowercase()} attachment named ${attachment.name} was omitted from this summary request.]"
+    }
 
 internal fun resolvePromptVariables(prompt: String, agent: Agent?, chat: Chat, modelName: String): String {
     val now = java.util.Date()
