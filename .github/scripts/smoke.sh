@@ -731,7 +731,7 @@ tap "Cancel"
 for provider in OpenAI Anthropic Ollama Custom Gemini; do
   tap_scroll "$provider"
   expect_text "Add provider"
-  expect_text "Connection"
+  expect_text "Configuration"
   expect_text "Base URL"
   expect_text "API key"
   if [[ "$provider" == "Gemini" ]]; then
@@ -768,11 +768,11 @@ expect_text "Extra headers for this model only"
 shot 34-add-model-advanced
 tap "Basic"
 tap_exact "Add"
-wait_for_text "Connection" 20
+wait_for_text "Configuration" 20
 expect_text "smoke-model"
 shot 35-unsaved-model-added
 
-tap_exact "Connection"
+tap_exact "Configuration"
 tap_scroll "Advanced"
 expect_text "Custom headers"
 shot 36-provider-advanced

@@ -188,7 +188,7 @@ private fun ComposerInputRow(
 private fun ComposerStopButton(onStop: () -> Unit) {
     Surface(
         onClick = { onStop() },
-        modifier = Modifier.size(40.dp).testTag("chat-send-button"),
+        modifier = Modifier.size(48.dp).testTag("chat-send-button"),
         shape = CircleShape,
         color = Color.Transparent,
         contentColor = AriPaper,
@@ -217,7 +217,7 @@ private fun ComposerSendButton(canSend: Boolean, sendButtonColor: Color, onSend:
     Surface(
         onClick = { onSend() },
         enabled = canSend,
-        modifier = Modifier.size(40.dp).testTag("chat-send-button"),
+        modifier = Modifier.size(48.dp).testTag("chat-send-button"),
         shape = CircleShape,
         color = Color.Transparent,
         contentColor = AriPaper,
