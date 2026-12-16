@@ -373,8 +373,11 @@ class ChatRepository(
         ImageStore.clearGenerated(referencedMediaPaths())
     }
 
-    private suspend fun referencedMediaPaths(): Set<String> =
-        db.messageDao().getAllMessagesSync().flatMapTo(mutableSetOf()) { it.storagePaths() }
+    private suspend fun referencedMediaPaths(): Set<String> {
+        val paths = mutableSetOf<String>()
+        db.messageDao().getAllMessagesSync().forEach { paths += it.storagePaths() }
+        return paths
+    }
 
     private fun canonicalKey(path: String): String = runCatching { java.io.File(path).canonicalPath }.getOrDefault(path)
 
