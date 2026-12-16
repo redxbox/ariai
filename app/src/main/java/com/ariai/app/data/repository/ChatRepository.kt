@@ -340,7 +340,10 @@ class ChatRepository(
         }
     }
 
-    suspend fun generatedMediaBytes(): Long = withContext(Dispatchers.IO) { ImageStore.generatedBytes() }
+    /** Bytes of generated media, not counting files that a message still references. */
+    suspend fun generatedMediaBytes(): Long = withContext(Dispatchers.IO) {
+        ImageStore.generatedBytes(referencedMediaPaths())
+    }
 
     /** Every generated file, with the chats whose messages still point at it. */
     suspend fun generatedMediaItems(): List<GeneratedMediaItem> = withContext(Dispatchers.IO) {
@@ -365,7 +368,13 @@ class ChatRepository(
         paths.count { ImageStore.deleteGeneratedFile(it) }
     }
 
-    suspend fun clearGeneratedMedia(): Int = withContext(Dispatchers.IO) { ImageStore.clearGenerated() }
+    /** Deletes generated media but keeps files that a message still references. */
+    suspend fun clearGeneratedMedia(): Int = withContext(Dispatchers.IO) {
+        ImageStore.clearGenerated(referencedMediaPaths())
+    }
+
+    private suspend fun referencedMediaPaths(): Set<String> =
+        db.messageDao().getAllMessagesSync().flatMapTo(mutableSetOf()) { it.storagePaths() }
 
     private fun canonicalKey(path: String): String = runCatching { java.io.File(path).canonicalPath }.getOrDefault(path)
 

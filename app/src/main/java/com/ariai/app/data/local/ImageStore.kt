@@ -56,13 +56,29 @@ object ImageStore {
         }
     }
 
-    /** Every file in the generated-media directory, including any legacy attachment copies stored there. */
-    fun generatedFiles(): List<File> = generatedDir?.listFiles().orEmpty().filter { it.isFile }
+    /**
+     * Every file in the generated-media directory, including legacy attachment copies stored there.
+     * Files whose paths are in [excludedPaths] (still referenced by a message) are skipped.
+     */
+    fun generatedFiles(excludedPaths: Set<String> = emptySet()): List<File> {
+        val excluded = canonicalPaths(excludedPaths)
+        return generatedDir?.listFiles().orEmpty()
+            .filter { it.isFile }
+            .filterNot { file -> runCatching { file.canonicalPath }.getOrNull()?.let(excluded::contains) == true }
+    }
 
-    fun generatedBytes(): Long = generatedFiles().sumOf { it.length() }
+    fun generatedBytes(excludedPaths: Set<String> = emptySet()): Long =
+        generatedFiles(excludedPaths).sumOf { it.length() }
 
-    /** Deletes every generated file. Attachment copies made by the attachment picker live in another directory. */
-    fun clearGenerated(): Int = generatedFiles().count { it.delete() }
+    /**
+     * Deletes generated files except those in [excludedPaths]. Attachment copies made by the
+     * attachment picker live in another directory.
+     */
+    fun clearGenerated(excludedPaths: Set<String> = emptySet()): Int = generatedFiles(excludedPaths).count { it.delete() }
+
+    private fun canonicalPaths(paths: Set<String>): Set<String> = paths.mapNotNullTo(mutableSetOf()) {
+        runCatching { File(it).canonicalPath }.getOrNull()
+    }
 
     /** Deletes one generated file, but only when it really lives in the generated-media directory. */
     fun deleteGeneratedFile(path: String): Boolean {
