@@ -705,8 +705,7 @@ class ChatRepository(
         val parsedAuthType = runCatching { ProviderAuthType.valueOf(authType) }
             .getOrDefault(ProviderAuthType.API_KEY)
         val decryptedOAuthState = oauthState?.let(keyVault::decryptOrNull)
-        val oauthStateNeedsReentry = parsedAuthType == ProviderAuthType.OAUTH2 &&
-            oauthState?.startsWith("enc1:") == true && decryptedOAuthState == null
+        val oauthStateNeedsReentry = oauthStateNeedsReentry(parsedAuthType, decryptedOAuthState)
         val oauthConfig = oauthConfigOrNull()
         val apiKeyNeedsReentry = parsedAuthType == ProviderAuthType.API_KEY && apiKey.startsWith("enc1:") && decryptedKey == null
         val providerConfigNeedsReentry = providerConfigNeedsReentry(decryptedHeaders, decryptedBody, decryptedModels)
@@ -731,19 +730,31 @@ class ChatRepository(
                 oauthStateNeedsReentry = oauthStateNeedsReentry,
                 models = modelsWithDefaults(safeModelsJson, providerType)
             )
-        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) {
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
             com.ariai.app.util.AppLog.warn(e, "provider toModel")
-            Provider(
-                id = id,
-                name = name.ifBlank { "Unknown" },
-                type = ProviderType.OPENAI_COMPATIBLE,
-                baseUrl = baseUrl.ifBlank { "https://api.openai.com/v1" },
-                apiKey = decryptedKey.orEmpty(),
-                apiKeyNeedsReentry = apiKeyNeedsReentry,
-                providerConfigNeedsReentry = providerConfigNeedsReentry
-            )
+            fallbackProvider(decryptedKey, apiKeyNeedsReentry, providerConfigNeedsReentry)
         }
     }
+
+    /** A minimal, usable provider for a row that could not be fully parsed, so the list still loads. */
+    private fun ProviderEntity.fallbackProvider(
+        decryptedKey: String?,
+        apiKeyNeedsReentry: Boolean,
+        providerConfigNeedsReentry: Boolean
+    ): Provider = Provider(
+        id = id,
+        name = name.ifBlank { "Unknown" },
+        type = ProviderType.OPENAI_COMPATIBLE,
+        baseUrl = baseUrl.ifBlank { "https://api.openai.com/v1" },
+        apiKey = decryptedKey.orEmpty(),
+        apiKeyNeedsReentry = apiKeyNeedsReentry,
+        providerConfigNeedsReentry = providerConfigNeedsReentry
+    )
+
+    private fun ProviderEntity.oauthStateNeedsReentry(authType: ProviderAuthType, decryptedOAuthState: String?): Boolean =
+        authType == ProviderAuthType.OAUTH2 && oauthState?.startsWith("enc1:") == true && decryptedOAuthState == null
 
     /** True when an encrypted headers, body or model field could not be decrypted with the current key. */
     private fun ProviderEntity.providerConfigNeedsReentry(
