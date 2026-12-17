@@ -1,5 +1,7 @@
 package com.ariai.app
 
+import androidx.compose.runtime.remember
+import com.ariai.app.ui.screens.StatsScreen
 import com.ariai.app.ui.theme.*
 
 import android.app.Activity
@@ -27,9 +29,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.clickable
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -52,6 +57,7 @@ import com.ariai.app.data.models.ProviderType
 import com.ariai.app.data.remote.OAuthAuthorizationLauncher
 import com.ariai.app.data.models.SearchMode
 import com.ariai.app.util.UiLang
+import com.ariai.app.util.StoreActions
 import com.ariai.app.util.tx
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -98,6 +104,100 @@ class MainActivity : FragmentActivity() {
     }
 }
 
+/** About dialog: version, developer, support contacts, and the update check. */
+@Composable
+private fun AboutDialog(onDismiss: () -> Unit) {
+    val aboutShape = paperPopupShape(26.dp)
+    val aboutContext = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = paperPopupModifier(aboutShape),
+        shape = aboutShape,
+        containerColor = AriCard,
+        title = { Text(tx("About AriAi"), color = AriInk, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) },
+        text = {
+            val uriHandler = LocalUriHandler.current
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("${tx("Version")} ${BuildConfig.VERSION_NAME}", color = AriMuted)
+                Text(tx("Developer"), fontSize = 12.sp, color = AriMuted)
+                Text("وحید مهرابادی", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = AriInk)
+                Text(tx("Software engineer"), color = AriInk)
+                Text(tx("Support"), fontSize = 12.sp, color = AriMuted, modifier = Modifier.padding(top = 4.dp))
+                Text(
+                    "support@ariai.codes",
+                    color = AriInk,
+                    textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                    modifier = Modifier.clickable { uriHandler.openUri("mailto:support@ariai.codes?subject=AriAi") }
+                )
+                Text(
+                    "www.ariai.codes",
+                    color = AriInk,
+                    textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                    modifier = Modifier.clickable { uriHandler.openUri("https://www.ariai.codes") }
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(tx("Close")) }
+        },
+        dismissButton = {
+            TextButton(onClick = { StoreActions.checkUpdate(aboutContext) }) { Text(tx("Check for updates")) }
+        }
+    )
+}
+
+/**
+ * While the biometric lock applies, locks protected settings when the app is stopped and asks for
+ * authentication again when it returns to the foreground.
+ */
+@Composable
+private fun ProtectedSettingsLifecycleEffect(
+    biometricLockEnabled: Boolean,
+    isProtectedSettingsRoute: Boolean,
+    onLocked: () -> Unit,
+    onUnlockPrompted: () -> Unit
+) {
+    DisposableEffect(biometricLockEnabled, isProtectedSettingsRoute) {
+        val lifecycle = ProcessLifecycleOwner.get().lifecycle
+        var backgrounded = false
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                backgrounded = true
+                if (biometricLockEnabled && isProtectedSettingsRoute) onLocked()
+            } else if (event == Lifecycle.Event.ON_START && backgrounded) {
+                backgrounded = false
+                if (biometricLockEnabled && isProtectedSettingsRoute) onUnlockPrompted()
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+}
+
+/** Copies the crash report to the clipboard and reports the outcome in the snackbar. */
+private fun copyCrashReportToClipboard(
+    context: Context,
+    report: String,
+    snackbarHostState: SnackbarHostState,
+    scope: kotlinx.coroutines.CoroutineScope
+) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    if (clipboard == null) {
+        scope.launch { snackbarHostState.showSnackbar(tx("Could not access the clipboard.")) }
+        return
+    }
+    clipboard.setPrimaryClip(ClipData.newPlainText(tx("Crash report"), report))
+    scope.launch { snackbarHostState.showSnackbar(tx("Crash report copied to clipboard.")) }
+}
+
+/** Leaves a protected settings screen after the user cancels the biometric prompt. */
+private fun leaveProtectedSettings(navController: androidx.navigation.NavHostController) {
+    navController.popBackStack()
+    if (isProtectedSettingsDestination(navController.currentBackStackEntry?.destination?.route)) {
+        navController.popBackStack()
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppRoot(viewModel: AppViewModel) {
@@ -110,6 +210,7 @@ fun AppRoot(viewModel: AppViewModel) {
         onDispose { processLifecycle.removeObserver(observer) }
     }
     val navController = rememberNavController()
+    val probeClient = (LocalContext.current.applicationContext as AriAiApp).aiClient
     // Opening the app lands directly on a chat, not on a list.
     val startRoute = remember { "chat/${viewModel.createNewChat()}" }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -131,13 +232,7 @@ fun AppRoot(viewModel: AppViewModel) {
 
     fun copyCrashReport() {
         val report = crashReport ?: return
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        if (clipboard == null) {
-            scope.launch { snackbarHostState.showSnackbar(tx("Could not access the clipboard.")) }
-            return
-        }
-        clipboard.setPrimaryClip(ClipData.newPlainText(tx("Crash report"), report))
-        scope.launch { snackbarHostState.showSnackbar(tx("Crash report copied to clipboard.")) }
+        copyCrashReportToClipboard(context, report, snackbarHostState, scope)
     }
 
     fun deleteCrashReport() {
@@ -154,46 +249,8 @@ fun AppRoot(viewModel: AppViewModel) {
         }
     }
 
-    fun beginOAuth(ownerType: String, ownerId: String, resourceUri: String, config: OAuth2Config) {
-        val activity = context.findActivity()
-        if (activity == null) {
-            scope.launch { snackbarHostState.showSnackbar(tx("OAuth sign-in is unavailable here.")) }
-            return
-        }
-        val app = activity.application as AriAiApp
-        scope.launch {
-            try {
-                OAuthAuthorizationLauncher.begin(activity, app.preferencesManager, ownerType, ownerId, resourceUri, config)
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                snackbarHostState.showSnackbar(failure.message ?: tx("Could not open the OAuth sign-in page."))
-            }
-        }
-    }
-
-    fun authorizeProvider(provider: Provider) {
-        val config = provider.oauthConfig
-        if (config == null) {
-            scope.launch { snackbarHostState.showSnackbar(tx("Enter valid OAuth settings and client ID.")) }
-            return
-        }
-        viewModel.persistProvider(provider) { saved ->
-            if (saved) beginOAuth("PROVIDER", provider.id, provider.baseUrl, config)
-            else scope.launch { snackbarHostState.showSnackbar(tx("Could not save provider. Please try again.")) }
-        }
-    }
-
-    fun authorizeMcpServer(server: McpServerItem) {
-        val config = server.oauthConfig
-        if (config == null) {
-            scope.launch { snackbarHostState.showSnackbar(tx("Enter valid OAuth settings and client ID.")) }
-            return
-        }
-        viewModel.addMcpServer(server) { saved ->
-            if (saved) beginOAuth("MCP_SERVER", server.id, server.url, config)
-            else scope.launch { snackbarHostState.showSnackbar(tx("Could not save MCP server. Please try again.")) }
-        }
+    val oauthActions = remember(viewModel, context, scope, snackbarHostState) {
+        OAuthActions(viewModel, context, scope, snackbarHostState)
     }
 
     val providers by viewModel.providers.collectAsStateWithLifecycle()
@@ -202,6 +259,9 @@ fun AppRoot(viewModel: AppViewModel) {
     val chatModes by viewModel.chatModes.collectAsStateWithLifecycle()
     val messages by viewModel.messages.collectAsStateWithLifecycle()
     val isStreaming by viewModel.isStreaming.collectAsStateWithLifecycle()
+    val messageStats by viewModel.messageStats.collectAsStateWithLifecycle()
+    // Most recent assistant models first; NewChatScreen shows them as a picker group.
+    val recentModelKeys = remember(messageStats) { recentModelKeysOf(messageStats) }
     val isSending by viewModel.isSending.collectAsStateWithLifecycle()
     val streamingContent by viewModel.streamingContent.collectAsStateWithLifecycle()
     val toolExecutionUpdates by viewModel.toolExecutionUpdates.collectAsStateWithLifecycle()
@@ -219,6 +279,7 @@ fun AppRoot(viewModel: AppViewModel) {
     val defaultModelId by viewModel.defaultModelId.collectAsStateWithLifecycle()
     val reasoningLevel by viewModel.reasoningLevel.collectAsStateWithLifecycle()
     val streamResponse by viewModel.streamResponse.collectAsStateWithLifecycle()
+    val crashReports by viewModel.crashReports.collectAsStateWithLifecycle()
     val biometricLockEnabled by viewModel.biometricLockEnabled.collectAsStateWithLifecycle()
     var protectedSettingsAuthenticated by remember { mutableStateOf(false) }
     var biometricAuthAttempt by remember { mutableIntStateOf(0) }
@@ -230,61 +291,25 @@ fun AppRoot(viewModel: AppViewModel) {
     val fontSize by viewModel.fontSize.collectAsStateWithLifecycle()
 
     LaunchedEffect(biometricLockEnabled, isProtectedSettingsRoute, biometricAuthAttempt) {
-        when {
-            !biometricLockEnabled -> {
-                protectedSettingsAuthenticated = false
-                biometricAuthError = null
-            }
-            !isProtectedSettingsRoute -> {
-                protectedSettingsAuthenticated = false
-                biometricAuthError = null
-            }
-            !protectedSettingsAuthenticated -> {
-                val activity = context as? FragmentActivity
-                if (activity == null) {
-                    biometricAuthError = tx("Biometric authentication is unavailable.")
-                } else if (androidx.biometric.BiometricManager.from(activity)
-                        .canAuthenticate(biometricAuthenticatorTypes()) != androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS) {
-                    biometricAuthError = tx("Biometric authentication is unavailable.")
-                } else {
-                    biometricAuthError = null
-                    val authenticated = authenticateSensitiveSettings(activity)
-                    if (authenticated) {
-                        protectedSettingsAuthenticated = true
-                        biometricAuthError = null
-                    } else {
-                        biometricAuthError = tx("Authentication was cancelled or failed.")
-                    }
-                }
-            }
+        if (!biometricLockEnabled || !isProtectedSettingsRoute) {
+            protectedSettingsAuthenticated = false
+            biometricAuthError = null
+        } else if (!protectedSettingsAuthenticated) {
+            val access = promptProtectedSettingsAccess(context as? FragmentActivity)
+            protectedSettingsAuthenticated = access.authenticated
+            biometricAuthError = access.error
         }
     }
 
-    DisposableEffect(biometricLockEnabled, isProtectedSettingsRoute) {
-        val lifecycle = ProcessLifecycleOwner.get().lifecycle
-        var backgrounded = false
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                backgrounded = true
-                if (biometricLockEnabled && isProtectedSettingsRoute) protectedSettingsAuthenticated = false
-            } else if (event == Lifecycle.Event.ON_START && backgrounded) {
-                backgrounded = false
-                if (biometricLockEnabled && isProtectedSettingsRoute) biometricAuthAttempt++
-            }
-        }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
-    }
+    ProtectedSettingsLifecycleEffect(
+        biometricLockEnabled = biometricLockEnabled,
+        isProtectedSettingsRoute = isProtectedSettingsRoute,
+        onLocked = { protectedSettingsAuthenticated = false },
+        onUnlockPrompted = { biometricAuthAttempt++ }
+    )
 
     val needsBiometricGate = biometricLockEnabled && isProtectedSettingsRoute && !protectedSettingsAuthenticated
-    val modelUsageCounts = remember(chats, modelOverrides) {
-        chats.mapNotNull { savedChat ->
-            val override = modelOverrides[savedChat.id]
-            val providerId = override?.first ?: savedChat.providerId
-            val modelId = override?.second ?: savedChat.modelId
-            if (providerId != null && modelId != null) providerId to modelId else null
-        }.groupingBy { it }.eachCount()
-    }
+    val modelUsageCounts = remember(chats, modelOverrides) { modelUsageCountsOf(chats, modelOverrides) }
     val defaultModelName = providers.firstOrNull { it.id == defaultProviderId }?.let { p ->
         p.models.firstOrNull { it.id == defaultModelId }?.let { "${it.displayName} · ${p.name}" }
     } ?: tx("Not chosen")
@@ -297,69 +322,18 @@ fun AppRoot(viewModel: AppViewModel) {
         provider.id == defaultProviderId && provider.enabled && provider.models.any { it.id == defaultModelId }
     }
 
-    fun go(route: String) {
-        scope.launch { drawerState.close() }
-        navController.navigate(route) {
-            // Keep the back stack shallow when switching drawer destinations:
-            // collapse any previous destination above the graph start and
-            // restore the target's saved state instead of stacking screens.
-            popUpTo(navController.graph.startDestinationId) { saveState = true }
-            launchSingleTop = true
-            restoreState = true
-        }
+    val appNavigator = remember(
+        viewModel, navController, scope, drawerState, snackbarHostState, providers, currentChatId
+    ) {
+        AppNavigator(viewModel, navController, scope, drawerState, snackbarHostState, providers, currentChatId)
     }
-
-    fun openChat(chatId: String) {
-        if (chatId.isBlank()) {
-            com.ariai.app.util.AppLog.warn(
-                IllegalArgumentException("Refusing to navigate to a chat with a blank ID"),
-                "open chat"
-            )
-            scope.launch {
-                drawerState.close()
-                snackbarHostState.showSnackbar(tx("This saved chat cannot be opened because its ID is missing."))
-            }
-            return
-        }
-        scope.launch { drawerState.close() }
-        viewModel.loadChat(chatId)
-        navController.navigate("chat/$chatId") { launchSingleTop = true }
-    }
-
-    fun newChat() {
-        scope.launch { drawerState.close() }
-        val id = viewModel.createNewChat()
-        navController.navigate("chat/$id") { launchSingleTop = true }
-    }
-
-    fun deleteChatFromUi(chatId: String) {
-        val deletingActiveChat = currentChatId == chatId
-        viewModel.deleteChat(chatId)
-        if (deletingActiveChat) {
-            scope.launch { drawerState.close() }
-            navController.navigate("chats") {
-                popUpTo(navController.graph.startDestinationId) { inclusive = true }
-                launchSingleTop = true
-            }
-        }
-    }
-
-    fun newImageChat() {
-        scope.launch { drawerState.close() }
-        val (providerId, modelId) = viewModel.firstImageModel() ?: (null to null)
-        val id = viewModel.createNewChat(providerId, modelId)
-        viewModel.setChatMode(id, ChatMode.IMAGE)
-        navController.navigate("chat/$id") { launchSingleTop = true }
-    }
-
-    fun activateNativeSearch(provider: Provider) {
-        if (provider.type != ProviderType.GEMINI && provider.type != ProviderType.ANTHROPIC) return
-        if (!provider.enabled || provider.apiKey.isBlank() || provider.apiKeyNeedsReentry || provider.providerConfigNeedsReentry) return
-        val textModel = provider.models.firstOrNull { it.outputsText && it.id.isNotBlank() } ?: return
-        currentChatId?.let { viewModel.updateChatProvider(it, provider.id, textModel.id) }
-            ?: viewModel.setDefaultSelection(provider.id, textModel.id)
-        viewModel.setSearchMode(SearchMode.MODEL)
-    }
+    fun startMediaChat(image: Boolean) = appNavigator.startMediaChat(image)
+    fun go(route: String) = appNavigator.go(route)
+    fun openChat(chatId: String) = appNavigator.openChat(chatId)
+    fun newChat() = appNavigator.newChat()
+    fun deleteChatFromUi(chatId: String) = appNavigator.deleteChatFromUi(chatId)
+    fun newImageChat() = appNavigator.newImageChat()
+    fun activateNativeSearch(provider: Provider) = appNavigator.activateNativeSearch(provider)
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -375,6 +349,8 @@ fun AppRoot(viewModel: AppViewModel) {
             ) {
                 AppDrawerContent(
                     chats = chats,
+                    contentMatchIds = viewModel.drawerContentMatches.collectAsState().value,
+                    onSearchTextChange = { viewModel.setDrawerSearchText(it) },
                     currentChatId = currentChatId,
                     currentRoute = currentRoute,
                     activeProvider = drawerProvider,
@@ -473,6 +449,7 @@ fun AppRoot(viewModel: AppViewModel) {
                         chat = currentChat,
                         activeAgent = activeAgent,
                         screenChatId = chatId,
+                        recentModelKeys = recentModelKeys,
                         messages = messages,
                         isStreaming = isStreaming,
                         isSending = isSending,
@@ -533,7 +510,15 @@ fun AppRoot(viewModel: AppViewModel) {
                         onSaveNativeSearchProvider = { provider, onSaved ->
                             viewModel.saveProviderAndReturn(provider, onSaved)
                         },
-                        onCheckProvider = { provider -> com.ariai.app.data.remote.checkConnection(provider) { viewModel.fetchModels(it) } },
+                        onCheckProvider = { provider ->
+                            com.ariai.app.data.remote.checkConnection(
+                                provider = provider,
+                                fetch = { viewModel.fetchModels(it) },
+                                probe = { p, modelId ->
+                                    com.ariai.app.data.remote.probeProviderCapabilities(probeClient, p, modelId)
+                                }
+                            )
+                        },
                         onUpdateChatOptions = { temperature, topP, systemPrompt ->
                             viewModel.updateChatOptions(chatId, temperature, topP, systemPrompt)
                         }
@@ -556,7 +541,7 @@ fun AppRoot(viewModel: AppViewModel) {
                                 onSaved(savedProvider)
                             }
                         },
-                        onAuthorizeOAuth = { provider -> authorizeProvider(provider) },
+                        onAuthorizeOAuth = { provider -> oauthActions.authorizeProvider(provider) },
                         onImportProvider = { provider ->
                             viewModel.saveProviderAndReturn(provider) { savedProvider ->
                                 if (savedProvider == null) {
@@ -599,7 +584,7 @@ fun AppRoot(viewModel: AppViewModel) {
                                 }
                             }
                         },
-                        onAuthorizeOAuth = { provider -> authorizeProvider(provider) },
+                        onAuthorizeOAuth = { provider -> oauthActions.authorizeProvider(provider) },
                         onBack = { navController.popBackStack() }
                     )
                 }
@@ -623,7 +608,7 @@ fun AppRoot(viewModel: AppViewModel) {
                                 }
                             }
                         },
-                        onAuthorizeOAuth = { provider -> authorizeProvider(provider) },
+                        onAuthorizeOAuth = { provider -> oauthActions.authorizeProvider(provider) },
                         onBack = { navController.popBackStack() },
                         onDelete = { id -> viewModel.deleteProvider(id); navController.popBackStack() }
                     )
@@ -635,6 +620,7 @@ fun AppRoot(viewModel: AppViewModel) {
                         onProvidersClick = { navController.navigate("providers") },
                         onSearchServiceClick = { navController.navigate("search_service") },
                         onStorageClick = { navController.navigate("storage") },
+                        onStatisticsClick = { navController.navigate("stats") },
                         onMcpClick = { navController.navigate("mcp") },
                         onClearAll = { navController.navigate("storage") },
                         onDefaultModelClick = { navController.navigate("default_model") },
@@ -663,6 +649,20 @@ fun AppRoot(viewModel: AppViewModel) {
                         onFontSizeChange = { viewModel.setFontSize(it) },
                         streamResponse = streamResponse,
                         onStreamResponseChange = { viewModel.setStreamResponse(it) },
+                        crashReports = crashReports,
+                        onCrashReportsChange = { viewModel.setCrashReports(it) },
+                        onSendTestReport = {
+                            viewModel.sendTestCrashReport { sent ->
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        tx(
+                                            if (sent) "Test report sent. Check Sentry in a minute."
+                                            else "Reporting is not set up in this build."
+                                        )
+                                    )
+                                }
+                            }
+                        },
                         biometricLockEnabled = biometricLockEnabled,
                         onBiometricLockChange = { viewModel.setBiometricLockEnabled(it) },
                         currentLanguage = language,
@@ -701,7 +701,15 @@ fun AppRoot(viewModel: AppViewModel) {
                 }
 
                 composable("storage") {
+                    val generatedItems by viewModel.generatedMediaItems.collectAsStateWithLifecycle()
+                    LaunchedEffect(Unit) { viewModel.refreshGeneratedMediaItems() }
                     StorageScreen(
+                        generatedItems = generatedItems,
+                        onDeleteGenerated = { paths ->
+                            viewModel.deleteGeneratedMedia(paths) {
+                                scope.launch { snackbarHostState.showSnackbar(tx("Generated files deleted")) }
+                            }
+                        },
                         chats = chats,
                         onClearAll = {
                             val ids = chats.map { it.id }
@@ -726,12 +734,20 @@ fun AppRoot(viewModel: AppViewModel) {
                     )
                 }
 
+                composable("stats") {
+                    StatsScreen(
+                        chatCount = chats.size,
+                        stats = messageStats,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
                 composable("mcp") {
                     SimpleMcpScreen(
                         servers = mcpServers,
                         onToggle = viewModel::toggleMcpServer,
                         onAdd = { viewModel.addMcpServer(it) },
-                        onAuthorizeOAuth = { server -> authorizeMcpServer(server) },
+                        onAuthorizeOAuth = { server -> oauthActions.authorizeMcpServer(server) },
                         onRemove = viewModel::removeMcpServer,
                         onBack = { navController.popBackStack() },
                         runtimeStates = mcpServerRuntime,
@@ -761,18 +777,7 @@ fun AppRoot(viewModel: AppViewModel) {
     }
 
     if (showAbout) {
-        val aboutShape = paperPopupShape(26.dp)
-        AlertDialog(
-            onDismissRequest = { showAbout = false },
-            modifier = paperPopupModifier(aboutShape),
-            shape = aboutShape,
-            containerColor = AriCard,
-            title = { Text(tx("About AriAI"), color = AriInk, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) },
-            text = { Text("${tx("Version")} ${BuildConfig.VERSION_NAME}", color = AriMuted) },
-            confirmButton = {
-                TextButton(onClick = { showAbout = false }) { Text(tx("Close")) }
-            }
-        )
+        AboutDialog(onDismiss = { showAbout = false })
     }
     if (needsBiometricGate) {
         BiometricLockOverlay(
@@ -781,15 +786,76 @@ fun AppRoot(viewModel: AppViewModel) {
                 biometricAuthError = null
                 biometricAuthAttempt++
             },
-            onCancel = {
-                navController.popBackStack()
-                if (isProtectedSettingsDestination(navController.currentBackStackEntry?.destination?.route)) {
-                    navController.popBackStack()
-                }
-            }
+            onCancel = { leaveProtectedSettings(navController) }
         )
     }
 }
+
+/** Starts OAuth sign-in for providers and MCP servers; owns the snackbar and scope it reports through. */
+private class OAuthActions(
+    private val viewModel: AppViewModel,
+    private val context: Context,
+    private val scope: kotlinx.coroutines.CoroutineScope,
+    private val snackbarHostState: SnackbarHostState
+) {
+    fun authorizeProvider(provider: Provider) = authorizeWith(
+        config = provider.oauthConfig,
+        save = { onSaved -> viewModel.persistProvider(provider, onSaved) },
+        target = { config -> OAuthTarget("PROVIDER", provider.id, provider.baseUrl, config) },
+        saveFailed = tx("Could not save provider. Please try again.")
+    )
+
+    fun authorizeMcpServer(server: McpServerItem) = authorizeWith(
+        config = server.oauthConfig,
+        save = { onSaved -> viewModel.addMcpServer(server, onSaved) },
+        target = { config -> OAuthTarget("MCP_SERVER", server.id, server.url, config) },
+        saveFailed = tx("Could not save MCP server. Please try again.")
+    )
+
+    /** Saves the owner first so the token is bound to a stored record, then opens the sign-in page. */
+    private fun authorizeWith(
+        config: OAuth2Config?,
+        save: ((Boolean) -> Unit) -> Unit,
+        target: (OAuth2Config) -> OAuthTarget,
+        saveFailed: String
+    ) {
+        if (config == null) {
+            scope.launch { snackbarHostState.showSnackbar(tx("Enter valid OAuth settings and client ID.")) }
+            return
+        }
+        save { saved ->
+            if (saved) begin(target(config))
+            else scope.launch { snackbarHostState.showSnackbar(saveFailed) }
+        }
+    }
+
+    private fun begin(target: OAuthTarget) {
+        val activity = context.findActivity()
+        if (activity == null) {
+            scope.launch { snackbarHostState.showSnackbar(tx("OAuth sign-in is unavailable here.")) }
+            return
+        }
+        val app = activity.application as AriAiApp
+        scope.launch {
+            try {
+                OAuthAuthorizationLauncher.begin(
+                    activity, app.preferencesManager, target.ownerType, target.ownerId, target.resourceUri, target.config
+                )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                snackbarHostState.showSnackbar(failure.message ?: tx("Could not open the OAuth sign-in page."))
+            }
+        }
+    }
+}
+
+private class OAuthTarget(
+    val ownerType: String,
+    val ownerId: String,
+    val resourceUri: String,
+    val config: OAuth2Config
+)
 
 private fun isProtectedSettingsDestination(route: String?): Boolean =
     route?.let(::isSensitiveSettingsRoute) == true

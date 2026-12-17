@@ -224,8 +224,25 @@ interface ChatDao {
     suspend fun deleteById(id: String)
 }
 
+/** Small projection of a message for statistics and recent-model ordering. */
+data class MessageStatRow(
+    val timestamp: Long,
+    val role: String,
+    val modelId: String?,
+    val providerId: String?,
+    val totalTokens: Int
+)
+
 @Dao
 interface MessageDao {
+    /** Lightweight read: no message bodies are loaded. */
+    @Query("SELECT timestamp, role, modelId, providerId, totalTokens FROM messages")
+    suspend fun getMessageStats(): List<MessageStatRow>
+
+    /** Chats with at least one message containing [pattern]. The caller escapes LIKE wildcards. */
+    @Query("SELECT DISTINCT chatId FROM messages WHERE content LIKE '%' || :pattern || '%' ESCAPE '\\'")
+    suspend fun chatIdsContaining(pattern: String): List<String>
+
     @Query("SELECT * FROM messages WHERE chatId = :chatId ORDER BY timestamp ASC")
     fun getMessagesForChat(chatId: String): Flow<List<MessageEntity>>
 
@@ -237,6 +254,10 @@ interface MessageDao {
 
     @Query("SELECT * FROM messages")
     suspend fun getAllMessagesSync(): List<MessageEntity>
+
+    /** Only the attachment column: used to size and clear generated media without loading whole messages. */
+    @Query("SELECT attachmentsJson FROM messages")
+    suspend fun getAllAttachmentsJson(): List<String>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessage(message: MessageEntity)

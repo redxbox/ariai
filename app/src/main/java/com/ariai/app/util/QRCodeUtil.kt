@@ -44,7 +44,8 @@ object QRCodeUtil {
                 val source = RGBLuminanceSource(candidate.width, candidate.height, pixels)
                 val result = MultiFormatReader().decode(BinaryBitmap(HybridBinarizer(source)), hints)
                 return result.text
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                com.ariai.app.util.AppLog.warn(e, "QRCodeUtil.kt")
                 // The image may be rotated or may not contain a QR code; try the next orientation.
             } finally {
                 if (candidate !== bitmap) candidate.recycle()

@@ -22,7 +22,7 @@ sealed interface AgentChatEvent {
     data object ClearTextPreview : AgentChatEvent
     data object CommitTextPreview : AgentChatEvent
     data class ToolProgress(val update: ToolExecutionUpdate) : AgentChatEvent
-    data class Completed(val answer: String) : AgentChatEvent
+    data class Completed(val answer: String, val reasoning: String = "") : AgentChatEvent
 }
 
 class ChatRepository(
@@ -35,7 +35,7 @@ class ChatRepository(
         .map { list ->
             try {
                 list.map { it.toModel() }
-            } catch (e: Exception) {
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) {
                 com.ariai.app.util.AppLog.warn(e, "row parse failed")
                 emptyList()
             }
@@ -50,7 +50,7 @@ class ChatRepository(
 
     suspend fun getProviderById(id: String): Provider? = try {
         db.providerDao().getProviderById(id)?.toModel()
-    } catch (e: Exception) {
+    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) {
         com.ariai.app.util.AppLog.warn(e, "provider row")
         null
     }
@@ -93,7 +93,7 @@ class ChatRepository(
     suspend fun migrateProviderKeysToEncrypted() {
         val providers = try {
             db.providerDao().getAllProvidersSync()
-        } catch (e: Exception) {
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) {
             com.ariai.app.util.AppLog.warn(e, "provider secret migration")
             return
         }
@@ -130,10 +130,19 @@ class ChatRepository(
     private fun encryptLegacyValue(value: String): String =
         if (value.isBlank() || value.startsWith("enc1:")) value else com.ariai.app.util.KeyVault.encrypt(value)
 
+    /** Chats whose messages contain [text]. Used by the drawer search. */
+    suspend fun chatIdsContaining(text: String): Set<String> = try {
+        val escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        db.messageDao().chatIdsContaining(escaped).toSet()
+    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) {
+        com.ariai.app.util.AppLog.warn(e, "chat search")
+        emptySet()
+    }
+
     suspend fun deleteProvider(id: String) {
         try {
             db.providerDao().deleteById(id)
-        } catch (e: Exception) { com.ariai.app.util.AppLog.warn(e) }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) { com.ariai.app.util.AppLog.warn(e) }
     }
 
     // Chats
@@ -160,7 +169,7 @@ class ChatRepository(
 
     suspend fun getChatById(id: String): Chat? = try {
         db.chatDao().getChatById(id)?.toModel()
-    } catch (e: Exception) {
+    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) {
         com.ariai.app.util.AppLog.warn(e, "chat row")
         null
     }
@@ -187,7 +196,7 @@ class ChatRepository(
                 removedMessages.flatMap { it.storagePaths() }.toSet()
             }
             deleteUnreferencedMedia(removedPaths)
-        } catch (e: Exception) {
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) {
             com.ariai.app.util.AppLog.warn(e, "deleteChat")
         }
     }
@@ -199,7 +208,7 @@ class ChatRepository(
                 try {
                     // The DAO already orders by timestamp; keep mapping off the UI dispatcher.
                     list.map { it.toModel() }
-                } catch (e: Exception) {
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) {
                     com.ariai.app.util.AppLog.warn(e, "messages parse failed")
                     emptyList()
                 }
@@ -210,6 +219,17 @@ class ChatRepository(
                 emit(emptyList())
             }
             .flowOn(Dispatchers.IO)
+
+    suspend fun getMessageStats(): List<com.ariai.app.data.local.MessageStatRow> = withContext(Dispatchers.IO) {
+        try {
+            db.messageDao().getMessageStats()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            com.ariai.app.util.AppLog.warn(e, "message stats read")
+            emptyList()
+        }
+    }
 
     suspend fun getMessagesSync(chatId: String): List<ChatMessage> = withContext(Dispatchers.IO) {
         try {
@@ -234,56 +254,68 @@ class ChatRepository(
     suspend fun saveMessage(message: ChatMessage): Boolean {
         val createdFiles = mutableListOf<java.io.File>()
         return try {
-            val stored = withContext(Dispatchers.IO) {
-                message.copy(attachments = message.attachments.map { attachment ->
-                    attachment.persisted { createdFiles += it }
-                })
-            }
+            val stored = persistAttachments(message, createdFiles)
             db.withTransaction {
-                val chat = db.chatDao().getChatById(message.chatId) ?: run {
-                    if (message.role != MessageRole.USER) {
-                        throw IllegalStateException(
-                            "Cannot save ${message.role} message because chat row ${message.chatId} does not exist"
-                        )
-                    }
-                    // A first user send must not be lost just because the screen's chat row was
-                    // not present when this transaction began. Recreate only for user messages,
-                    // so a late assistant error cannot resurrect a chat that was intentionally deleted.
-                    // IGNORE avoids overwriting a row inserted concurrently by createNewChat.
-                    db.chatDao().insertChatIfAbsent(
-                        ChatEntity(
-                            id = message.chatId,
-                            title = "New Chat",
-                            createdAt = message.timestamp,
-                            updatedAt = message.timestamp,
-                            providerId = message.providerId,
-                            modelId = message.modelId,
-                            agentId = null,
-                            systemPrompt = null,
-                            isPinned = false,
-                            isArchived = false,
-                            memoryEnabled = false
-                        )
-                    )
-                    com.ariai.app.util.AppLog.warn(
-                        IllegalStateException("Recovered missing chat row for chatId=${message.chatId}"),
-                        "saveMessage"
-                    )
-                    db.chatDao().getChatById(message.chatId)
-                        ?: throw IllegalStateException("Could not recreate chat row for chatId=${message.chatId}")
-                }
+                val chat = db.chatDao().getChatById(message.chatId) ?: recoverMissingChat(message)
                 db.messageDao().insertMessage(stored.toEntity())
                 db.chatDao().insertChat(chat.copy(updatedAt = System.currentTimeMillis()))
             }
             true
-        } catch (e: Exception) {
-            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
-                createdFiles.forEach { it.delete() }
-            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) {
+            deleteCreatedFiles(createdFiles)
             if (e is kotlinx.coroutines.CancellationException) throw e
             com.ariai.app.util.AppLog.warn(e, "saveMessage")
             false
         }
+    }
+
+    /** Copies every attachment into permanent storage, recording each new file so a failed save can remove it. */
+    private suspend fun persistAttachments(message: ChatMessage, createdFiles: MutableList<java.io.File>): ChatMessage =
+        withContext(Dispatchers.IO) {
+            message.copy(attachments = message.attachments.map { attachment ->
+                attachment.persisted { createdFiles += it }
+            })
+        }
+
+    private suspend fun deleteCreatedFiles(createdFiles: List<java.io.File>) {
+        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+            createdFiles.forEach { it.delete() }
+        }
+    }
+
+    /**
+     * Recreates the chat row for a message whose chat is missing. Only user messages recover, so a late
+     * assistant error cannot resurrect a deleted chat. IGNORE avoids overwriting a row inserted concurrently.
+     */
+    private suspend fun recoverMissingChat(message: ChatMessage): ChatEntity {
+        if (message.role != MessageRole.USER) {
+            throw IllegalStateException(
+                "Cannot save ${message.role} message because chat row ${message.chatId} does not exist"
+            )
+        }
+        // A first user send must not be lost just because the screen's chat row was
+        // not present when this transaction began.
+        db.chatDao().insertChatIfAbsent(
+            ChatEntity(
+                id = message.chatId,
+                title = "New Chat",
+                createdAt = message.timestamp,
+                updatedAt = message.timestamp,
+                providerId = message.providerId,
+                modelId = message.modelId,
+                agentId = null,
+                systemPrompt = null,
+                isPinned = false,
+                isArchived = false,
+                memoryEnabled = false
+            )
+        )
+        com.ariai.app.util.AppLog.warn(
+            IllegalStateException("Recovered missing chat row for chatId=${message.chatId}"),
+            "saveMessage"
+        )
+        return db.chatDao().getChatById(message.chatId)
+            ?: throw IllegalStateException("Could not recreate chat row for chatId=${message.chatId}")
     }
 
     suspend fun deleteMessage(id: String) {
@@ -294,7 +326,7 @@ class ChatRepository(
                 removed?.storagePaths().orEmpty()
             }
             deleteUnreferencedMedia(removedPaths)
-        } catch (e: Exception) {
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) {
             com.ariai.app.util.AppLog.warn(e, "deleteMessage")
         }
     }
@@ -308,17 +340,46 @@ class ChatRepository(
         }
     }
 
+    /** Bytes of generated media, not counting files that a message still references. */
     suspend fun generatedMediaBytes(): Long = withContext(Dispatchers.IO) {
-        val legacyAttachments = db.messageDao().getAllMessagesSync()
-            .flatMapTo(mutableSetOf()) { parseAttachments(it.attachmentsJson).mapNotNull { a -> a.uri } }
-        ImageStore.generatedBytes(legacyAttachments)
+        ImageStore.generatedBytes(referencedMediaPaths())
     }
 
-    suspend fun clearGeneratedMedia(): Int = withContext(Dispatchers.IO) {
-        val legacyAttachments = db.messageDao().getAllMessagesSync()
-            .flatMapTo(mutableSetOf()) { parseAttachments(it.attachmentsJson).mapNotNull { a -> a.uri } }
-        ImageStore.clearGenerated(legacyAttachments)
+    /** Every generated file, with the chats whose messages still point at it. */
+    suspend fun generatedMediaItems(): List<GeneratedMediaItem> = withContext(Dispatchers.IO) {
+        val chatsByPath = HashMap<String, MutableSet<String>>()
+        db.messageDao().getAllMessagesSync().forEach { message ->
+            message.storagePaths().forEach { path ->
+                chatsByPath.getOrPut(canonicalKey(path)) { mutableSetOf() }.add(message.chatId)
+            }
+        }
+        ImageStore.generatedFiles().map { file ->
+            GeneratedMediaItem(
+                path = file.absolutePath,
+                name = file.name,
+                bytes = file.length(),
+                chatIds = chatsByPath[canonicalKey(file.absolutePath)].orEmpty()
+            )
+        }.sortedByDescending { it.bytes }
     }
+
+    /** Deletes the chosen generated files. Messages keep their references, which then show as missing. */
+    suspend fun deleteGeneratedMedia(paths: Set<String>): Int = withContext(Dispatchers.IO) {
+        paths.count { ImageStore.deleteGeneratedFile(it) }
+    }
+
+    /** Deletes generated media but keeps files that a message still references. */
+    suspend fun clearGeneratedMedia(): Int = withContext(Dispatchers.IO) {
+        ImageStore.clearGenerated(referencedMediaPaths())
+    }
+
+    private suspend fun referencedMediaPaths(): Set<String> {
+        val paths = mutableSetOf<String>()
+        db.messageDao().getAllMessagesSync().forEach { paths += it.storagePaths() }
+        return paths
+    }
+
+    private fun canonicalKey(path: String): String = runCatching { java.io.File(path).canonicalPath }.getOrDefault(path)
 
     // Agents
     fun getAgents(): Flow<List<Agent>> = db.agentDao().getAllAgents()
@@ -330,12 +391,12 @@ class ChatRepository(
                         getBuiltInAgents().forEach { agent ->
                             db.agentDao().insertAgent(agent.toEntity())
                         }
-                    } catch (e: Exception) { com.ariai.app.util.AppLog.warn(e) }
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) { com.ariai.app.util.AppLog.warn(e) }
                     getBuiltInAgents()
                 } else {
                     list.map { it.toModel() }
                 }
-            } catch (e: Exception) {
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) {
                 com.ariai.app.util.AppLog.warn(e, "agents parse; using built-ins")
                 getBuiltInAgents()
             }
@@ -348,13 +409,13 @@ class ChatRepository(
     suspend fun saveAgent(agent: Agent) {
         try {
             db.agentDao().insertAgent(agent.toEntity())
-        } catch (e: Exception) { com.ariai.app.util.AppLog.warn(e) }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) { com.ariai.app.util.AppLog.warn(e) }
     }
 
     suspend fun deleteAgent(id: String) {
         try {
             db.agentDao().deleteById(id)
-        } catch (e: Exception) { com.ariai.app.util.AppLog.warn(e) }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) { com.ariai.app.util.AppLog.warn(e) }
     }
 
     // AI Operations - with error handling
@@ -433,6 +494,7 @@ class ChatRepository(
         val toolBudget = ((contextWindow.coerceAtLeast(4096).toLong() * 3L) / 2L)
             .coerceAtMost(20_000L).toInt()
         val loop = com.ariai.app.data.remote.AgentLoop(maxSteps = maxSteps, maxTotalToolChars = toolBudget)
+        val reasoningParts = StringBuilder()
         val answer = loop.runStreaming(
             initialMessages = readyMessages,
             tools = tools,
@@ -508,9 +570,10 @@ class ChatRepository(
             if (step.text.isBlank() && step.toolCalls.isEmpty()) {
                 throw java.io.IOException("The provider returned neither a reply nor a tool call")
             }
+            if (step.reasoning.isNotBlank()) reasoningParts.append(step.reasoning)
             step
         }
-        send(AgentChatEvent.Completed(answer))
+        send(AgentChatEvent.Completed(answer, reasoningParts.toString()))
     }.flowOn(Dispatchers.IO)
 
     fun streamChat(
@@ -580,11 +643,59 @@ class ChatRepository(
 
     fun formatSearchForLLM(response: SearchResponse) = try {
         searchClient.formatResultsForLLM(response)
-    } catch (e: Exception) {
+    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) {
         "Search failed: ${e.message}"
     }
 
     // Mappers with safety
+    /** OAuth2 settings when every required endpoint, client id and scope list is present and valid. */
+    private fun ProviderEntity.oauthConfigOrNull(): OAuth2Config? {
+        if (
+            oauthAuthorizationEndpoint.isNullOrBlank() || oauthTokenEndpoint.isNullOrBlank() ||
+            oauthClientId.isNullOrBlank() || oauthScopes == null
+        ) return null
+        return runCatching {
+            OAuth2Config(
+                authorizationEndpoint = oauthAuthorizationEndpoint.orEmpty(),
+                tokenEndpoint = oauthTokenEndpoint.orEmpty(),
+                clientId = oauthClientId.orEmpty(),
+                scopes = oauthScopes.orEmpty(),
+                redirectUri = oauthRedirectUri ?: OAuth2Config.DEFAULT_REDIRECT_URI
+            ).requireValid()
+        }.getOrNull()
+    }
+
+    /** Stored provider type, or the generic OpenAI-compatible type when the stored value is unknown. */
+    private fun ProviderEntity.providerTypeOrDefault(): ProviderType =
+        try {
+            ProviderType.valueOf(type)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            com.ariai.app.util.AppLog.warn(e, "provider type")
+            ProviderType.OPENAI_COMPATIBLE
+        }
+
+    private fun parseHeadersOrEmpty(decryptedHeaders: String?): Map<String, String> =
+        try {
+            Converters().toStringMap(decryptedHeaders.orEmpty())
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            com.ariai.app.util.AppLog.warn(e, "custom headers parse")
+            emptyMap()
+        }
+
+    /** Stored model JSON, or "[]" when it is still encrypted and could not be decrypted. */
+    private fun ProviderEntity.safeModelsJson(decryptedModels: String?): String =
+        decryptedModels ?: if (modelsJson.startsWith("enc1:")) "[]" else modelsJson
+
+    /** Parses the stored models; a provider saved before model storage existed starts with the defaults. */
+    private fun ProviderEntity.modelsWithDefaults(json: String, providerType: ProviderType): List<AIModel> =
+        modelsFromJson(json).ifEmpty {
+            if (json == "[]") getDefaultModelsForType(providerType, id) else emptyList()
+        }
+
     private fun ProviderEntity.toModel(): Provider {
         val keyVault = com.ariai.app.util.KeyVault
         val decryptedKey = keyVault.decryptOrNull(apiKey)
@@ -594,30 +705,12 @@ class ChatRepository(
         val parsedAuthType = runCatching { ProviderAuthType.valueOf(authType) }
             .getOrDefault(ProviderAuthType.API_KEY)
         val decryptedOAuthState = oauthState?.let(keyVault::decryptOrNull)
-        val oauthStateNeedsReentry = parsedAuthType == ProviderAuthType.OAUTH2 &&
-            oauthState?.startsWith("enc1:") == true && decryptedOAuthState == null
-        val oauthConfig = if (
-            !oauthAuthorizationEndpoint.isNullOrBlank() && !oauthTokenEndpoint.isNullOrBlank() &&
-            !oauthClientId.isNullOrBlank() && oauthScopes != null
-        ) runCatching {
-            OAuth2Config(
-                authorizationEndpoint = oauthAuthorizationEndpoint.orEmpty(),
-                tokenEndpoint = oauthTokenEndpoint.orEmpty(),
-                clientId = oauthClientId.orEmpty(),
-                scopes = oauthScopes.orEmpty(),
-                redirectUri = oauthRedirectUri ?: OAuth2Config.DEFAULT_REDIRECT_URI
-            ).requireValid()
-        }.getOrNull() else null
+        val oauthStateNeedsReentry = oauthStateNeedsReentry(parsedAuthType, decryptedOAuthState)
+        val oauthConfig = oauthConfigOrNull()
         val apiKeyNeedsReentry = parsedAuthType == ProviderAuthType.API_KEY && apiKey.startsWith("enc1:") && decryptedKey == null
-        val providerConfigNeedsReentry =
-            (customHeaders.startsWith("enc1:") && decryptedHeaders == null) ||
-                (customBody?.startsWith("enc1:") == true && decryptedBody == null) ||
-                (modelsJson.startsWith("enc1:") && decryptedModels == null)
-        val providerType = try { ProviderType.valueOf(type) } catch (e: Exception) {
-            com.ariai.app.util.AppLog.warn(e, "provider type")
-            ProviderType.OPENAI_COMPATIBLE
-        }
-        val safeModelsJson = decryptedModels ?: if (modelsJson.startsWith("enc1:")) "[]" else modelsJson
+        val providerConfigNeedsReentry = providerConfigNeedsReentry(decryptedHeaders, decryptedBody, decryptedModels)
+        val providerType = providerTypeOrDefault()
+        val safeModelsJson = safeModelsJson(decryptedModels)
         return try {
             Provider(
                 id = id,
@@ -626,10 +719,7 @@ class ChatRepository(
                 baseUrl = baseUrl,
                 apiKey = decryptedKey.orEmpty(),
                 enabled = enabled,
-                customHeaders = try { Converters().toStringMap(decryptedHeaders.orEmpty()) } catch (e: Exception) {
-                com.ariai.app.util.AppLog.warn(e, "custom headers parse")
-                emptyMap()
-            },
+                customHeaders = parseHeadersOrEmpty(decryptedHeaders),
                 customBody = decryptedBody,
                 createdAt = createdAt,
                 apiKeyNeedsReentry = apiKeyNeedsReentry,
@@ -638,23 +728,44 @@ class ChatRepository(
                 oauthConfig = oauthConfig,
                 oauthStateJson = decryptedOAuthState,
                 oauthStateNeedsReentry = oauthStateNeedsReentry,
-                models = com.ariai.app.data.models.modelsFromJson(safeModelsJson).ifEmpty {
-                    // Providers saved before model storage existed start with the defaults.
-                    if (safeModelsJson == "[]") com.ariai.app.data.models.getDefaultModelsForType(providerType, id) else emptyList()
-                }
+                models = modelsWithDefaults(safeModelsJson, providerType)
             )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             com.ariai.app.util.AppLog.warn(e, "provider toModel")
-            Provider(
-                id = id,
-                name = name.ifBlank { "Unknown" },
-                type = ProviderType.OPENAI_COMPATIBLE,
-                baseUrl = baseUrl.ifBlank { "https://api.openai.com/v1" },
-                apiKey = decryptedKey.orEmpty(),
-                apiKeyNeedsReentry = apiKeyNeedsReentry,
-                providerConfigNeedsReentry = providerConfigNeedsReentry
-            )
+            fallbackProvider(decryptedKey, apiKeyNeedsReentry, providerConfigNeedsReentry)
         }
+    }
+
+    /** A minimal, usable provider for a row that could not be fully parsed, so the list still loads. */
+    private fun ProviderEntity.fallbackProvider(
+        decryptedKey: String?,
+        apiKeyNeedsReentry: Boolean,
+        providerConfigNeedsReentry: Boolean
+    ): Provider = Provider(
+        id = id,
+        name = name.ifBlank { "Unknown" },
+        type = ProviderType.OPENAI_COMPATIBLE,
+        baseUrl = baseUrl.ifBlank { "https://api.openai.com/v1" },
+        apiKey = decryptedKey.orEmpty(),
+        apiKeyNeedsReentry = apiKeyNeedsReentry,
+        providerConfigNeedsReentry = providerConfigNeedsReentry
+    )
+
+    private fun ProviderEntity.oauthStateNeedsReentry(authType: ProviderAuthType, decryptedOAuthState: String?): Boolean =
+        authType == ProviderAuthType.OAUTH2 && oauthState?.startsWith("enc1:") == true && decryptedOAuthState == null
+
+    /** True when an encrypted headers, body or model field could not be decrypted with the current key. */
+    private fun ProviderEntity.providerConfigNeedsReentry(
+        decryptedHeaders: String?,
+        decryptedBody: String?,
+        decryptedModels: String?
+    ): Boolean {
+        val headersLocked = customHeaders.startsWith("enc1:") && decryptedHeaders == null
+        val bodyLocked = customBody?.startsWith("enc1:") == true && decryptedBody == null
+        val modelsLocked = modelsJson.startsWith("enc1:") && decryptedModels == null
+        return headersLocked || bodyLocked || modelsLocked
     }
 
     private fun Provider.toEntity() = ProviderEntity(
@@ -665,7 +776,7 @@ class ChatRepository(
         apiKey = com.ariai.app.util.KeyVault.encrypt(apiKey),
         enabled = enabled,
         customHeaders = com.ariai.app.util.KeyVault.encrypt(
-            try { Converters().fromStringMap(customHeaders) } catch (e: Exception) { com.ariai.app.util.AppLog.warn(e, "custom headers serialize"); "" }
+            try { Converters().fromStringMap(customHeaders) } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) { com.ariai.app.util.AppLog.warn(e, "custom headers serialize"); "" }
         ),
         customBody = customBody?.let(com.ariai.app.util.KeyVault::encrypt),
         createdAt = createdAt,
@@ -735,7 +846,7 @@ class ChatRepository(
         return try {
             val bytes = java.io.File(uri).readBytes()
             copy(base64Data = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
-        } catch (e: Exception) {
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) {
             com.ariai.app.util.AppLog.warn(e, "attachment hydrate")
             this
         }
@@ -754,7 +865,7 @@ class ChatRepository(
                 textContent = o.optString("textContent").ifBlank { null }
             )
         }
-    } catch (e: Exception) {
+    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) {
         com.ariai.app.util.AppLog.warn(e, "attachments parse")
         emptyList()
     }
@@ -778,10 +889,10 @@ class ChatRepository(
         ChatMessage(
             id = id,
             chatId = chatId,
-            role = try { MessageRole.valueOf(role) } catch (e: Exception) { MessageRole.USER },
+            role = role.toEnumOr(MessageRole.USER),
             content = content,
             timestamp = timestamp,
-            status = try { MessageStatus.valueOf(status) } catch (e: Exception) { MessageStatus.SENT },
+            status = status.toEnumOr(MessageStatus.SENT),
             modelId = modelId,
             providerId = providerId,
             parentId = parentId,
@@ -789,13 +900,17 @@ class ChatRepository(
             reasoning = reasoning,
             imagePath = imagePath,
             attachments = parseAttachments(attachmentsJson),
-            usage = TokenUsage(promptTokens, completionTokens, totalTokens)
-                .takeIf { it.promptTokens > 0 || it.completionTokens > 0 || it.totalTokens > 0 }
+            usage = usageOrNull()
         )
-    } catch (e: Exception) {
+    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) {
         com.ariai.app.util.AppLog.warn(e, "message toModel")
         ChatMessage(id = id, chatId = chatId, role = MessageRole.USER, content = content, timestamp = timestamp)
     }
+
+    /** Token usage is stored as three columns; a row with all zeros has no usage to show. */
+    private fun MessageEntity.usageOrNull(): TokenUsage? =
+        TokenUsage(promptTokens, completionTokens, totalTokens)
+            .takeIf { it.promptTokens > 0 || it.completionTokens > 0 || it.totalTokens > 0 }
 
     private fun ChatMessage.toEntity() = MessageEntity(
         id = id,
@@ -872,3 +987,15 @@ class ChatRepository(
         createdAt = createdAt
     )
 }
+
+/** A generated image or video on disk, and the chats that still reference it. */
+data class GeneratedMediaItem(
+    val path: String,
+    val name: String,
+    val bytes: Long,
+    val chatIds: Set<String>
+)
+
+/** Parses a stored enum name, falling back when the name is unknown (e.g. written by a newer app version). */
+private inline fun <reified T : Enum<T>> String.toEnumOr(default: T): T =
+    runCatching { enumValueOf<T>(this) }.getOrDefault(default)

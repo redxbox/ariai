@@ -66,7 +66,7 @@ live_wait_for_composer() {
   local timeout_seconds="${1:-30}"
   local deadline=$((SECONDS + timeout_seconds))
   while (( SECONDS < deadline )); do
-    if live_assert "Message AriAI" || live_assert "How can I help you?"; then
+    if live_assert "Message AriAi" || live_assert "How can I help you?"; then
       echo "Reached live-test chat composer."
       return 0
     fi
@@ -77,8 +77,8 @@ live_wait_for_composer() {
 }
 
 live_tap_composer() {
-  if live_assert "Message AriAI"; then
-    live_tap "Message AriAI"
+  if live_assert "Message AriAi"; then
+    live_tap "Message AriAi"
   elif live_assert "How can I help you?"; then
     live_tap "How can I help you?"
   else
@@ -128,11 +128,12 @@ enter_secret() {
   local chunk escaped quoted
   # Long API keys can be truncated by one Android input event; send bounded chunks without logging them.
   while [[ -n "$secret" ]]; do
-    chunk="${secret:0:24}"
+    chunk="${secret:0:12}"
     secret="${secret:${#chunk}}"
     escaped="${chunk// /%s}"
     quoted="$(printf '%s' "$escaped" | python3 -c 'import shlex,sys; print(shlex.quote(sys.stdin.read()), end="")')"
     # Never print the command or its args; the API key remains out of logs, artifacts and shell traces.
+    sleep 0.3
     if ! timeout --signal=TERM --kill-after=5s 35s adb shell "input text $quoted" >/dev/null 2>&1; then
       unset secret chunk escaped quoted
       echo "::error title=Live provider test::Could not enter the Actions API key; its value was suppressed."
@@ -229,7 +230,7 @@ request = urllib.request.Request(
     headers={
         "Accept": "application/json",
         "Authorization": "Bearer " + key,
-        "User-Agent": "AriAI-Android",
+        "User-Agent": "AriAi-Android",
     },
 )
 try:
@@ -386,18 +387,69 @@ printf 'Testing model discovery at %s (credential value hidden).\n' "$BASE_URL"
 adb_quiet shell am force-stop "$PKG"
 adb_quiet shell pm clear "$PKG"
 adb_quiet shell am start -W -n "$PKG/.MainActivity"
-live_wait_for_text "Message AriAI" 120
+live_wait_for_text "Message AriAi" 120
 
 live_tap "Open menu"
 live_tap "Providers"
 live_tap "Add provider"
 live_wait_for_text "Add provider" 30
-live_tap "Custom"
+# Empty the focused text field before typing; the sheet pre-fills the preset URL.
+clear_focused_field() {
+  timeout --signal=TERM --kill-after=5s 90s adb shell 'input keyevent KEYCODE_MOVE_END; i=0; while [ $i -lt 70 ]; do input keyevent KEYCODE_DEL; i=$((i+1)); done' >/dev/null 2>&1 || true
+}
+
+# The add-provider sheet opens directly on an editable form (preset OpenAI), so there is no Custom tile.
+# Name the provider "Custom" so the list check below still holds, then set the endpoint.
+live_tap "Name"
+clear_focused_field
+enter_text "Custom" "provider name"
 live_tap "Base URL"
+clear_focused_field
 enter_text "$BASE_URL" "provider base URL"
+# The endpoint is not a credential, so the field value is logged to show exactly what the app will request.
+# Typed before the API key is entered, so no secret can be on screen at this point.
+live_log_base_url_field() {
+  python3 - <<'PY' || true
+import subprocess
+import xml.etree.ElementTree as ET
+subprocess.run(["adb", "shell", "uiautomator", "dump", "/sdcard/base-url.xml"],
+               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+xml = subprocess.run(["adb", "shell", "cat", "/sdcard/base-url.xml"],
+                     capture_output=True, text=True, timeout=30).stdout
+for node in ET.fromstring(xml).iter("node"):
+    value = node.get("text", "")
+    if value.startswith("http") and len(value) < 300:
+        print(value)
+        break
+else:
+    print("(no URL field value found)")
+PY
+}
+echo "::notice title=Base URL in app::$(live_log_base_url_field | tr -d '\r' | head -c 300)"
 adb_quiet shell input keyevent KEYCODE_BACK
 live_tap "API key"
+# Compare the typed key with the Actions secret without revealing either: length and a SHA-256 prefix only.
+expected_key_length="${#API_KEY}"
+expected_key_fingerprint="$(printf '%s' "$API_KEY" | sha256sum | cut -c1-12)"
 enter_secret "$API_KEY"
+sleep 1
+# Password fields expose masked characters; compare how many the app received.
+python3 - "$expected_key_length" "$expected_key_fingerprint" <<'PY' || true
+import subprocess, sys
+import xml.etree.ElementTree as ET
+expected_length, expected_fingerprint = sys.argv[1], sys.argv[2]
+subprocess.run(["adb", "shell", "uiautomator", "dump", "/sdcard/key-check.xml"],
+               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+xml = subprocess.run(["adb", "shell", "cat", "/sdcard/key-check.xml"],
+                     capture_output=True, text=True, timeout=30).stdout
+for node in ET.fromstring(xml).iter("node"):
+    if node.get("class", "") == "android.widget.EditText" and node.get("password", "false") == "true":
+        value = node.get("text", "")
+        print(f"Key field characters: {len(value)} (expected {expected_length}); fingerprint of secret: {expected_fingerprint}")
+        break
+else:
+    print("Key field not found in the accessibility tree.")
+PY
 unset API_KEY
 adb_quiet shell input keyevent KEYCODE_BACK
 live_tap "Fetch models"
@@ -423,6 +475,28 @@ except Exception:
     pass
 PY
 )"
+  # The app's own error text carries the request path; it holds no credential, so it is logged for diagnosis.
+  python3 - <<'PY' || true
+import subprocess
+import xml.etree.ElementTree as ET
+subprocess.run(["adb", "shell", "uiautomator", "dump", "/sdcard/models-error.xml"],
+               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+xml = subprocess.run(["adb", "shell", "cat", "/sdcard/models-error.xml"],
+                     capture_output=True, text=True, timeout=30).stdout
+# Visible labels only; input fields are skipped so the typed key can never appear here.
+seen = []
+for node in ET.fromstring(xml).iter("node"):
+    if node.get("class", "").endswith("EditText"):
+        continue
+    text = node.get("text", "").replace("\n", " ").strip()
+    if text and text not in seen:
+        seen.append(text)
+for text in seen[-40:]:
+    print("Screen label: " + text[:300])
+PY
+  # App log lines that mention the failing request. Lines that could carry credentials are dropped.
+  adb logcat -d -s AriAi:W AriAi:E 2>/dev/null | grep -iv "bearer\|authorization\|api.key\|apikey\|x-goog" | tail -12 | cut -c1-400 | sed 's/^/::notice title=App log::/' || true
+  adb logcat -d 2>/dev/null | grep -i "Could not load models\|HTTP 404\|/models" | grep -iv "bearer\|authorization\|api.key\|apikey\|x-goog" | tail -6 | cut -c1-400 | sed 's/^/::notice title=App request::/' || true
   if [[ "$status_code" =~ ^[0-9]{3}$ ]]; then
     echo "::error title=Live provider test::Model discovery returned HTTP $status_code from the configured endpoint."
   else

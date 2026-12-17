@@ -5,6 +5,16 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      store:
+        description: 'Build target: github (direct download), myket, or bazaar'
+        required: true
+        default: github
+        type: choice
+        options:
+          - github
+          - myket
+          - bazaar
 
 permissions:
   contents: write
@@ -13,6 +23,10 @@ jobs:
   release:
     name: Build, verify, and publish release assets
     runs-on: ubuntu-latest
+    env:
+      SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+      DONATION_CRYPTO_ADDRESS: ${{ secrets.DONATION_CRYPTO_ADDRESS }}
+      DONATION_CRYPTO_NETWORK: ${{ secrets.DONATION_CRYPTO_NETWORK }}
     steps:
       - name: Check out source
         uses: actions/checkout@v7
@@ -54,10 +68,12 @@ jobs:
 
       - name: Build signed release APK and App Bundle
         env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 || secrets.RELEASE_KEYSTORE_BASE64 || secrets.KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || secrets.RELEASE_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD || secrets.ANDROID_STORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.RELEASE_KEY_ALIAS || secrets.KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.RELEASE_KEY_PASSWORD || secrets.KEY_PASSWORD }}
+          ARIAI_STORE: ${{ github.event_name == 'workflow_dispatch' && inputs.store || 'github' }}
         run: |
           set -euo pipefail
           missing=0
@@ -89,7 +105,8 @@ jobs:
           export ARIAI_RELEASE_KEY_ALIAS="$ANDROID_KEY_ALIAS"
           export ARIAI_RELEASE_KEY_PASSWORD="$ANDROID_KEY_PASSWORD"
 
-          ./gradlew --no-daemon :app:assembleRelease :app:bundleRelease --stacktrace 2>&1 | tee release-build.log
+          store="${ARIAI_STORE:-github}"
+          ./gradlew --no-daemon :app:assembleRelease :app:bundleRelease -PariaiStore="$store" --stacktrace 2>&1 | tee release-build.log
 
           apk='app/build/outputs/apk/release/app-release.apk'
           bundle='app/build/outputs/bundle/release/app-release.aab'
@@ -119,7 +136,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v7
         with:
-          name: ariai-release-assets-${{ github.run_number }}
+          name: ariai-release-assets-${{ github.event_name == 'workflow_dispatch' && inputs.store || 'github' }}-${{ github.run_number }}
           path: |
             ${{ runner.temp }}/release-assets/app-release.apk
             ${{ runner.temp }}/release-assets/app-release.aab
@@ -128,7 +145,7 @@ jobs:
           retention-days: 30
 
       - name: Create GitHub Release with generated notes and assets
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') && (github.event_name != 'workflow_dispatch' || inputs.store == 'github')
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true

@@ -15,6 +15,10 @@ class AriAiApp : Application() {
     override fun onCreate() {
         super.onCreate()
         AppCrashHandler.install(this)
+        com.ariai.app.util.CrashReporting.init(this)
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            preferencesManager.crashReportsFlow.collect { com.ariai.app.util.CrashReporting.userEnabled = it }
+        }
         com.ariai.app.data.local.ImageStore.init(filesDir)
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
             repository.migrateProviderKeysToEncrypted()

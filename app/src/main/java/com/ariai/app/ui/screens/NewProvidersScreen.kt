@@ -579,6 +579,21 @@ private fun MiniChip(text: String, bg: Color, fg: Color, onClick: (() -> Unit)? 
     }
 }
 
+/** Reads a QR code from a picked image; a failed decode is logged and treated as "no code found". */
+private suspend fun decodeProviderQrOrNull(context: Context, uri: Uri): String? = try {
+    decodeQrFromImage(context, uri)
+} catch (cancelled: kotlinx.coroutines.CancellationException) {
+    throw cancelled
+} catch (e: Exception) {
+    com.ariai.app.util.AppLog.warn(e, "NewProvidersScreen.kt")
+    null
+}
+
+/** Status line after reading a QR image: distinguishes "no code" from "code that is not a provider". */
+private fun qrResultMessage(qrText: String?): String =
+    if (qrText == null) tx("No QR code found in this image.")
+    else tx("This QR code does not contain valid provider data.")
+
 @Composable
 private fun ImportProviderDialog(onImport: (Provider) -> Unit, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf("") }
@@ -595,13 +610,7 @@ private fun ImportProviderDialog(onImport: (Provider) -> Unit, onDismiss: () -> 
             isReadingQr = true
             qrMessage = null
             scope.launch {
-                val qrText = try {
-                    decodeQrFromImage(context, uri)
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    null
-                }
+                val qrText = decodeProviderQrOrNull(context, uri)
                 val provider = qrText?.let(::providerFromJson)
                 isReadingQr = false
                 if (provider != null) {
@@ -609,11 +618,7 @@ private fun ImportProviderDialog(onImport: (Provider) -> Unit, onDismiss: () -> 
                     text = ""
                     qrMessage = tx("Provider QR ready to import")
                 } else {
-                    qrMessage = if (qrText == null) {
-                        tx("No QR code found in this image.")
-                    } else {
-                        tx("This QR code does not contain valid provider data.")
-                    }
+                    qrMessage = qrResultMessage(qrText)
                 }
             }
         }

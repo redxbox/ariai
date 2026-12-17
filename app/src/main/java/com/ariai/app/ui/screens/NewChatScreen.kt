@@ -1,6 +1,7 @@
 package com.ariai.app.ui.screens
 
 import com.ariai.app.util.tx
+import com.ariai.app.util.promptTemplates
 import com.ariai.app.util.UiLang
 
 import androidx.compose.runtime.Composable
@@ -44,6 +45,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -80,6 +83,7 @@ private val PageBg: Color @Composable @ReadOnlyComposable get() = AriPaper
 fun NewChatScreen(
     chat: Chat?,
     messages: List<ChatMessage>,
+    recentModelKeys: List<String> = emptyList(),
     isStreaming: Boolean,
     isSending: Boolean = false,
     currentStreamingContent: String,
@@ -154,55 +158,51 @@ fun NewChatScreen(
         }
     }
     DisposableEffect(recognizer) { onDispose { recognizer?.destroy() } }
-    fun startListening() {
-        val engine = recognizer ?: return
+    val standardRecognizer = remember(voiceContext) {
+        if (android.speech.SpeechRecognizer.isRecognitionAvailable(voiceContext)) {
+            android.speech.SpeechRecognizer.createSpeechRecognizer(voiceContext)
+        } else {
+            null
+        }
+    }
+    DisposableEffect(standardRecognizer) { onDispose { standardRecognizer?.destroy() } }
+    var activeRecognizer by remember { mutableStateOf<android.speech.SpeechRecognizer?>(null) }
+    fun startListening(useStandard: Boolean = false) {
+        val engine = (if (useStandard) standardRecognizer else recognizer) ?: return
+        activeRecognizer = engine
+        // Text already typed stays; spoken text is added after it, and partial results update it live.
+        val baseText = inputText.trim()
+        fun showSpoken(spoken: String) {
+            inputText = listOf(baseText, spoken.trim()).filter { it.isNotEmpty() }.joinToString(" ")
+        }
         engine.setRecognitionListener(object : android.speech.RecognitionListener {
             override fun onResults(results: android.os.Bundle?) {
                 val spoken = results?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                if (spoken.isNotBlank()) {
-                    inputText = listOf(inputText.trim(), spoken.trim()).filter { it.isNotEmpty() }.joinToString(" ")
-                }
+                if (spoken.isNotBlank()) showSpoken(spoken)
                 listening = false
             }
-            override fun onError(error: Int) { listening = false }
+            override fun onPartialResults(partialResults: android.os.Bundle?) {
+                val spoken = partialResults?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                if (spoken.isNotBlank()) showSpoken(spoken)
+            }
+            override fun onError(error: Int) {
+                // The on-device engine may lack the language pack; retry once with the standard recognizer.
+                if ((error == 12 || error == 13) && !useStandard && standardRecognizer != null) {
+                    startListening(useStandard = true)
+                    return
+                }
+                listening = false
+                // Any text heard so far is already in the box. Tell the user why it stopped.
+                android.widget.Toast.makeText(voiceContext, tx(voiceErrorReason(error)), android.widget.Toast.LENGTH_LONG).show()
+            }
             override fun onReadyForSpeech(params: android.os.Bundle?) {}
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
-            override fun onPartialResults(partialResults: android.os.Bundle?) {}
             override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
         })
-        val preferredSpeechLanguage = if (
-            UiLang.code == "fa" || java.util.Locale.getDefault().language == "fa"
-        ) {
-            "fa-IR"
-        } else {
-            "en-US"
-        }
-        val recognitionIntent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, preferredSpeechLanguage)
-
-            // The UI can be English while the spoken language is Persian. Let Android 14+ switch
-            // between both supported languages instead of forcing the recognizer to transcribe English.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val voiceLanguages = arrayListOf("fa-IR", "en-US")
-                putExtra(android.speech.RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
-                putStringArrayListExtra(
-                    android.speech.RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,
-                    voiceLanguages
-                )
-                putExtra(
-                    android.speech.RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH,
-                    android.speech.RecognizerIntent.LANGUAGE_SWITCH_BALANCED
-                )
-                putStringArrayListExtra(
-                    android.speech.RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
-                    voiceLanguages
-                )
-            }
-        }
+        val recognitionIntent = buildVoiceRecognitionIntent()
         engine.startListening(recognitionIntent)
         listening = true
     }
@@ -240,6 +240,7 @@ fun NewChatScreen(
     var pending by remember { mutableStateOf<List<Attachment>>(emptyList()) }
     var showModelSheet by remember { mutableStateOf(false) }
     var showQuickParameters by remember { mutableStateOf(false) }
+    var showTemplates by remember { mutableStateOf(false) }
     var showFullEditor by remember { mutableStateOf(false) }
     var editingImage by remember { mutableStateOf<ChatMessage?>(null) }
     editingImage?.let { source ->
@@ -259,31 +260,14 @@ fun NewChatScreen(
         showRename = true
     }
     if (showRename) {
-        val dialogShape = paperPopupShape(26.dp)
-        AlertDialog(
-            onDismissRequest = { showRename = false },
-            modifier = paperPopupModifier(dialogShape),
-            shape = dialogShape,
-            containerColor = AriCard,
-            title = { Text(tx("Rename chat")) },
-            text = {
-                OutlinedTextField(
-                    value = renameText,
-                    onValueChange = { renameText = it },
-                    modifier = Modifier.testTag("chat-rename-field"),
-                    singleLine = true,
-                    placeholder = { Text(tx("Chat title")) }
-                )
+        RenameChatDialog(
+            text = renameText,
+            onTextChange = { renameText = it },
+            onSave = {
+                onRenameChat(renameText)
+                showRename = false
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    onRenameChat(renameText)
-                    showRename = false
-                }) { Text(tx("Save")) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRename = false }) { Text(tx("Cancel")) }
-            }
+            onDismiss = { showRename = false }
         )
     }
 
@@ -330,13 +314,7 @@ fun NewChatScreen(
     var checkingConnection by remember(requestedProvider?.id) { mutableStateOf(false) }
     val selectedModelCapabilities = requestedProvider?.models?.firstOrNull { it.id == selectedModel }
     val selectedModelReady = requestedProvider?.enabled == true && selectedModelCapabilities != null
-    val modelSetupMessage = when {
-        providers.isEmpty() -> tx("Add your first AI provider to start chatting")
-        requestedProvider != null && !requestedProvider.enabled -> tx("Selected provider is disabled. Choose another model.")
-        currentProvider == null -> tx("No provider is enabled. Enable one to start chatting.")
-        currentProvider?.models?.isEmpty() == true -> tx("No models available. Manage providers to fetch models.")
-        else -> tx("Tap to choose a model")
-    }
+    val modelSetupMessage = buildModelSetupMessage(providers, requestedProvider, currentProvider)
     val selectedModelLabel = selectedModelCapabilities?.displayName
         ?: selectedModel?.substringAfterLast('/')
         ?: tx("Choose model")
@@ -348,11 +326,7 @@ fun NewChatScreen(
     val generationActive = isSending || isStreaming
     val showWaitingStatus = generationActive && !hasStreamingText
     val activeToolUpdate = toolExecutionUpdates.lastOrNull { it.phase.isActive }
-    val toolStateLabel = when (val state = generationState) {
-        is ChatGenerationState.ToolCalling -> "${tx(activeToolUpdate?.label ?: state.toolName)} · ${tx("Calling tool")}"
-        is ChatGenerationState.ToolExecuting -> "${tx(activeToolUpdate?.label ?: state.toolName)} · ${tx("Executing")}"
-        else -> activeToolUpdate?.let { tx(it.label) }
-    }
+    val toolStateLabel = toolStatusLabel(generationState, activeToolUpdate)
     val waitingStatus = when {
         toolStateLabel != null -> toolStateLabel
         chatMode == ChatMode.IMAGE || selectedModelIsImageOnly -> tx("Preparing image generation")
@@ -361,6 +335,10 @@ fun NewChatScreen(
         searchMode != SearchMode.OFF -> tx("Searching the web")
         else -> tx("Thinking")
     }
+    val latestUserHasAttachments = messages.lastOrNull { it.role == MessageRole.USER }
+        ?.attachments?.isNotEmpty() == true
+    val replyStarted = hasStreamingText
+    val waitingStages = waitingStagesFor(replyStarted, latestUserHasAttachments)
     val completedStatus = when {
         chatMode == ChatMode.IMAGE || selectedModelIsImageOnly -> tx("Image ready")
         chatMode == ChatMode.VIDEO || selectedModelIsVideoOnly -> tx("Video ready")
@@ -368,43 +346,8 @@ fun NewChatScreen(
         searchMode != SearchMode.OFF -> tx("Search finished")
         else -> tx("Think time")
     }
-    var generationStartedAtMs by remember { mutableStateOf<Long?>(null) }
-    var elapsedGenerationSeconds by remember { mutableStateOf(0L) }
-    var completedGenerationSeconds by remember { mutableStateOf<Long?>(null) }
-    var timingChatId by remember { mutableStateOf(screenChatId) }
-
-    LaunchedEffect(generationActive) {
-        if (generationActive) {
-            if (generationStartedAtMs == null) {
-                generationStartedAtMs = SystemClock.elapsedRealtime()
-                elapsedGenerationSeconds = 0L
-                completedGenerationSeconds = null
-            }
-        } else {
-            generationStartedAtMs?.let { startedAt ->
-                val duration = ((SystemClock.elapsedRealtime() - startedAt) / 1_000L).coerceAtLeast(1L)
-                elapsedGenerationSeconds = duration
-                completedGenerationSeconds = duration
-                generationStartedAtMs = null
-            }
-        }
-    }
-    LaunchedEffect(generationStartedAtMs) {
-        val startedAt = generationStartedAtMs ?: return@LaunchedEffect
-        while (true) {
-            elapsedGenerationSeconds = ((SystemClock.elapsedRealtime() - startedAt) / 1_000L).coerceAtLeast(0L)
-            delay(1_000L)
-        }
-    }
-    LaunchedEffect(screenChatId) {
-        if (timingChatId != screenChatId && !generationActive) {
-            generationStartedAtMs = null
-            elapsedGenerationSeconds = 0L
-            completedGenerationSeconds = null
-        }
-        timingChatId = screenChatId
-    }
-    val showCompletedTiming = !generationActive && completedGenerationSeconds != null &&
+    val timing = rememberGenerationTiming(generationActive, screenChatId)
+    val showCompletedTiming = !generationActive && timing.completedSeconds != null &&
         messages.lastOrNull()?.let { it.role == MessageRole.ASSISTANT && it.status != MessageStatus.ERROR } == true
     val imageGenerationAvailable = providers.any { provider ->
         provider.enabled && provider.models.any { it.supportsImageGen }
@@ -538,7 +481,7 @@ fun NewChatScreen(
                     val values = ContentValues().apply {
                         put(MediaStore.Images.Media.DISPLAY_NAME, "ariai_${System.currentTimeMillis()}.$extension")
                         put(MediaStore.Images.Media.MIME_TYPE, mimeType)
-                        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/AriAI")
+                        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/AriAi")
                     }
                     val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                         ?: throw java.io.IOException("Could not create image in MediaStore")
@@ -557,7 +500,7 @@ fun NewChatScreen(
             } catch (e: Exception) {
                 Result.failure(e)
             }
-            result.onSuccess { showNote(tx("Saved to Pictures/AriAI")) }
+            result.onSuccess { showNote(tx("Saved to Pictures/AriAi")) }
                 .onFailure { showNote(tx("Save failed")) }
         }
     }
@@ -571,7 +514,8 @@ fun NewChatScreen(
                     documentExtractor.supports(uri)
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    com.ariai.app.util.AppLog.warn(e, "NewChatScreen.kt")
                     false
                 }
                 val result = if (isDocument) {
@@ -593,6 +537,13 @@ fun NewChatScreen(
     }
 
     fun addFiles(uris: List<Uri>, videoAlreadyConfirmed: Boolean = false) {
+        val hasAudio = uris.any { uri ->
+            runCatching { context.contentResolver.getType(uri)?.startsWith("audio/", ignoreCase = true) == true }
+                .getOrDefault(false)
+        }
+        if (hasAudio && selectedModelCapabilities?.supportsAudioInput != true) {
+            showNote(tx("This model cannot listen to audio. Choose a model with audio input, or the audio will be sent as a note only."))
+        }
         val videoUris = uris.filter { uri ->
             runCatching { context.contentResolver.getType(uri)?.startsWith("video/", ignoreCase = true) == true }
                 .getOrDefault(false)
@@ -664,8 +615,9 @@ fun NewChatScreen(
     }
 
     if (showModelSheet) {
-        ModelPickerSheet(
-            providers = providers,
+        ModelPickerWorkspace(
+            providers = providers.map { p -> p.copy(models = p.models.filter { it.enabled }) },
+            recentModelKeys = recentModelKeys,
             selectedProviderId = selectedProviderId,
             selectedModelId = selectedModel,
             favorites = favorites,
@@ -676,6 +628,15 @@ fun NewChatScreen(
             onManageProviders = { showModelSheet = false; onManageProviders() },
             onCheckProvider = onCheckProvider,
             onDismiss = { showModelSheet = false }
+        )
+    }
+    if (showTemplates) {
+        PromptTemplatesDialog(
+            onDismiss = { showTemplates = false },
+            onPick = { text ->
+                inputText = if (inputText.isBlank()) text else inputText.trimEnd() + "\n\n" + text
+                showTemplates = false
+            }
         )
     }
     if (showQuickParameters) {
@@ -712,14 +673,8 @@ fun NewChatScreen(
             onCamera = { launchCameraCapture() },
             onFile = {
                 launchPickerAfterSheetCloses {
-                    filePicker.launch(arrayOf(
-                        "text/*",
-                        "application/json",
-                        "application/pdf",
-                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                        "image/*",
-                        "video/*"
-                    ))
+                    // Any file type: unknown types are checked by readAttachment (text is accepted, binary refused).
+                    filePicker.launch(arrayOf("*/*"))
                 }
             },
             onCompress = { onCompressHistory { showNote(it) } },
@@ -740,33 +695,23 @@ fun NewChatScreen(
         )
     }
     if (showNonGeminiVideoWarning) {
-        AlertDialog(
-            onDismissRequest = {
+        NonGeminiVideoWarningDialog(
+            onDismiss = {
                 showNonGeminiVideoWarning = false
                 pendingVideoUris = emptyList()
             },
-            title = { Text(tx("This provider may not support video")) },
-            text = { Text(tx("Video input is supported by Gemini providers. With the selected provider, the video may be ignored or rejected. Continue anyway?")) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showNonGeminiVideoWarning = false
-                    val selectedVideos = pendingVideoUris
-                    pendingVideoUris = emptyList()
-                    if (selectedVideos.isNotEmpty()) {
-                        readFiles(selectedVideos)
-                    } else {
-                        mediaPickerVideoConfirmed = true
-                        launchPickerAfterSheetCloses {
-                            mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                        }
+            onContinue = {
+                showNonGeminiVideoWarning = false
+                val selectedVideos = pendingVideoUris
+                pendingVideoUris = emptyList()
+                if (selectedVideos.isNotEmpty()) {
+                    readFiles(selectedVideos)
+                } else {
+                    mediaPickerVideoConfirmed = true
+                    launchPickerAfterSheetCloses {
+                        mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
                     }
-                }) { Text(tx("Continue")) }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    showNonGeminiVideoWarning = false
-                    pendingVideoUris = emptyList()
-                }) { Text(tx("Cancel")) }
+                }
             }
         )
     }
@@ -790,14 +735,22 @@ fun NewChatScreen(
         )
     }
 
+    // One continuous backdrop: page colour at the top fading smoothly into icy blue at the bottom.
+    val chatBackdrop = Brush.verticalGradient(
+        colorStops = arrayOf(
+            0f to PageBg,
+            0.45f to PageBg,
+            1f to AriAccentSoft.copy(alpha = 0.6f).compositeOver(PageBg)
+        )
+    )
     Scaffold(
-        containerColor = PageBg,
+        containerColor = Color.Transparent,
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        modifier = modifier,
+        modifier = modifier.background(chatBackdrop),
         topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(PageBg)) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = PageBg),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                     navigationIcon = {
                         IconButton(onClick = onOpenDrawer) {
                             Icon(painterResource(R.drawable.ic_menu_staggered), contentDescription = tx("Open menu"), tint = Ink)
@@ -853,6 +806,7 @@ fun NewChatScreen(
                                 Icon(Icons.Default.MoreHoriz, contentDescription = tx("More"), tint = Ink)
                             }
                             val menuShape = paperPopupShape(18.dp)
+                            val tokensUsed = remember(messages) { messages.sumOf { it.usage?.totalTokens ?: 0 } }
                             DropdownMenu(
                                 expanded = showTopMenu,
                                 onDismissRequest = { showTopMenu = false },
@@ -907,6 +861,28 @@ fun NewChatScreen(
                                     }
                                 )
                                 DropdownMenuItem(
+                                    text = { Text(tx("Export chat")) },
+                                    leadingIcon = { MenuIconBadge(Icons.Default.Share, MenuIconTone.Blue, badgeSize = 30.dp, iconSize = 16.dp) },
+                                    enabled = messages.any { it.role != MessageRole.SYSTEM && it.content.isNotBlank() },
+                                    onClick = {
+                                        showTopMenu = false
+                                        shareText(chatTranscript(messages))
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(tx("Prompt templates")) },
+                                    leadingIcon = { MenuIconBadge(Icons.Default.Description, MenuIconTone.Mint, badgeSize = 30.dp, iconSize = 16.dp) },
+                                    onClick = { showTopMenu = false; showTemplates = true }
+                                )
+                                if (tokensUsed > 0) {
+                                    DropdownMenuItem(
+                                        text = { Text("${tx("Tokens used")}: ${"%,d".format(tokensUsed)}") },
+                                        leadingIcon = { MenuIconBadge(Icons.Default.Tune, MenuIconTone.Mint, badgeSize = 30.dp, iconSize = 16.dp) },
+                                        enabled = false,
+                                        onClick = {}
+                                    )
+                                }
+                                DropdownMenuItem(
                                     text = { Text(tx("Image chat")) },
                                     leadingIcon = { MenuIconBadge(Icons.Default.Image, MenuIconTone.Blue, badgeSize = 30.dp, iconSize = 16.dp) },
                                     onClick = {
@@ -944,47 +920,53 @@ fun NewChatScreen(
         },
         bottomBar = {
             ChatComposerBar(
-                pending = pending,
-                onRemoveAttachment = { attachmentId ->
-                    pending = pending.filterNot { it.id == attachmentId }
-                },
-                inputText = inputText,
-                onInputTextChange = { inputText = it },
-                onExpand = { showFullEditor = true },
-                chatMode = chatMode,
-                onChatModeChange = onChatModeChange,
-                selectedModelReady = selectedModelReady,
-                isStreaming = isStreaming,
-                isSending = isSending,
-                onStopGeneration = onStopGeneration,
-                onSend = { send() },
-                onShowAttachments = { showAttachments = true },
-                searchMode = searchMode,
-                onShowSearch = { showSearch = true },
-                listening = listening,
-                onToggleListening = {
-                    if (listening) {
-                        recognizer?.stopListening()
-                        listening = false
-                    } else {
-                        requestVoiceInput()
+                state = ChatComposerState(
+                    pending = pending,
+                    inputText = inputText,
+                    chatMode = chatMode,
+                    selectedModelReady = selectedModelReady,
+                    isStreaming = isStreaming,
+                    isSending = isSending,
+                    searchMode = searchMode,
+                    listening = listening,
+                    activeAgent = activeAgent
+                ),
+                callbacks = ChatComposerCallbacks(
+                    onRemoveAttachment = { attachmentId ->
+                        pending = pending.filterNot { it.id == attachmentId }
+                    },
+                    onInputTextChange = { inputText = it },
+                    onExpand = { showFullEditor = true },
+                    onChatModeChange = onChatModeChange,
+                    onStopGeneration = onStopGeneration,
+                    onSend = { send() },
+                    onShowAttachments = { showAttachments = true },
+                    onShowSearch = { showSearch = true },
+                    onToggleListening = {
+                        if (listening) {
+                            activeRecognizer?.stopListening()
+                            listening = false
+                        } else {
+                            requestVoiceInput()
+                        }
                     }
-                },
-                activeAgent = activeAgent
+                )
             )
         }
     ) { padding ->
         if (messages.isEmpty() && !hasStreamingText && !isSending) {
             EmptyChatWelcome(
                 modifier = Modifier.fillMaxSize().padding(padding).clipToBounds(),
-                activeAgent = activeAgent,
-                compactWelcome = imeBottom > 0,
-                selectedModelReady = selectedModelReady,
-                modelSetupMessage = modelSetupMessage,
-                providers = providers,
-                currentProvider = currentProvider,
-                agentToolsSummary = agentToolsSummary,
-                agentExamples = agentExamples,
+                content = WelcomeContent(
+                    activeAgent = activeAgent,
+                    compactWelcome = imeBottom > 0,
+                    selectedModelReady = selectedModelReady,
+                    modelSetupMessage = modelSetupMessage,
+                    providers = providers,
+                    currentProvider = currentProvider,
+                    agentToolsSummary = agentToolsSummary,
+                    agentExamples = agentExamples
+                ),
                 onManageProviders = onManageProviders,
                 onInputTextChange = { inputText = it }
             )
@@ -999,79 +981,216 @@ fun NewChatScreen(
                         .padding(start = 12.dp, top = 6.dp, bottom = 4.dp)
                         .testTag("chat-thinking-chip")
                 )
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp)
-                ) {
-                    items(count = messages.size, key = { i -> messages[i].id }) { i ->
-                        val m = messages[i]
-                        val isError = m.status == MessageStatus.ERROR
-                        val canRetry = retryableAssistantMessages[i]
-                        when (m.role) {
-                            MessageRole.SYSTEM -> AppearIn(m.id) { CompressedNotice() }
-                            MessageRole.USER -> AppearIn(m.id) { UserBubble(m.content, m.attachments, fontSize) }
-                            else -> AppearIn(m.id) {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (i == messages.lastIndex && toolExecutionUpdates.isNotEmpty()) {
-                                        ToolExecutionTimeline(toolExecutionUpdates)
-                                    }
-                                    if (showCompletedTiming && i == messages.lastIndex) {
-                                        GenerationStatus(
-                                            label = completedStatus,
-                                            elapsedSeconds = completedGenerationSeconds ?: 0L,
-                                            active = false
-                                        )
-                                    }
-                                    val branchIds = branchNavigationIds(m.id, m.branchChildren)
-                                    AssistantBlock(
-                                        text = m.content,
-                                        fontSize = fontSize,
-                                        imagePath = m.imagePath,
-                                        isError = isError,
-                                        retryable = canRetry && !isStreaming && !isSending,
-                                        onCopy = { copyToClipboard(m.content) },
-                                        onShare = { shareText(m.content) },
-                                        onEdit = { editingImage = m },
-                                        onSave = { m.imagePath?.let { saveImage(it) } },
-                                        onBranch = { onBranchMessage(m) },
-                                        onRetry = { onRegenerate(m) }
-                                    )
-                                    if (branchIds.size > 1) {
-                                        BranchNavigator(
-                                            messageId = m.id,
-                                            branchMessageIds = branchIds,
-                                            onNavigate = onNavigateToBranch
-                                        )
-                                    }
-                                }
+                Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    ChatMessageList(
+                        listState = listState,
+                        state = ChatMessageListState(
+                            messages = messages,
+                            retryableAssistantMessages = retryableAssistantMessages,
+                            toolExecutionUpdates = toolExecutionUpdates,
+                            showCompletedTiming = showCompletedTiming,
+                            completedStatus = completedStatus,
+                            completedGenerationSeconds = timing.completedSeconds,
+                            isStreaming = isStreaming,
+                            isSending = isSending,
+                            fontSize = fontSize,
+                            hasStreamingText = hasStreamingText,
+                            showWaitingStatus = showWaitingStatus,
+                            generationActive = generationActive,
+                            waitingStatus = waitingStatus,
+                            elapsedGenerationSeconds = timing.elapsedSeconds,
+                            waitingStages = waitingStages,
+                            currentStreamingContent = currentStreamingContent
+                        ),
+                        actions = ChatMessageActions(
+                            copyToClipboard = ::copyToClipboard,
+                            shareText = ::shareText,
+                            saveImage = ::saveImage,
+                            onEditImage = { editingImage = it },
+                            onBranchMessage = onBranchMessage,
+                            onRegenerate = onRegenerate,
+                            onNavigateToBranch = onNavigateToBranch
+                        )
+                    )
+                    ScrollJumpControls(
+                        listState = listState,
+                        onTop = { scope.launch { listState.animateScrollToItem(0) } },
+                        onLatest = {
+                            followStream = true
+                            scope.launch {
+                                val last = listState.layoutInfo.totalItemsCount - 1
+                                if (last >= 0) listState.animateScrollToItem(last)
                             }
                         }
-                    }
-                    if (hasStreamingText) {
-                        item(key = "streaming") {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (generationActive) {
-                                    GenerationWorkCard(waitingStatus, elapsedGenerationSeconds, toolExecutionUpdates)
-                                } else {
-                                    ToolExecutionTimeline(toolExecutionUpdates)
-                                }
-                                AssistantBlock(text = currentStreamingContent, streaming = isStreaming, fontSize = fontSize)
-                            }
-                        }
-                    } else if (showWaitingStatus) {
-                        item(key = "waiting-status") {
-                            GenerationWorkCard(waitingStatus, elapsedGenerationSeconds, toolExecutionUpdates)
-                        }
-                    } else if (toolExecutionUpdates.isNotEmpty() && messages.lastOrNull()?.role != MessageRole.ASSISTANT) {
-                        item(key = "tool-timeline") {
-                            ToolExecutionTimeline(toolExecutionUpdates)
-                        }
-                    }
+                    )
                 }
             }
 
         }
     }
 }
+
+private data class ChatMessageListState(
+    val messages: List<ChatMessage>,
+    val retryableAssistantMessages: List<Boolean>,
+    val toolExecutionUpdates: List<ToolExecutionUpdate>,
+    val showCompletedTiming: Boolean,
+    val completedStatus: String,
+    val completedGenerationSeconds: Long?,
+    val isStreaming: Boolean,
+    val isSending: Boolean,
+    val fontSize: Int,
+    val hasStreamingText: Boolean,
+    val showWaitingStatus: Boolean,
+    val generationActive: Boolean,
+    val waitingStatus: String,
+    val elapsedGenerationSeconds: Long,
+    val waitingStages: List<GenerationStage>,
+    val currentStreamingContent: String
+)
+
+private data class ChatMessageActions(
+    val copyToClipboard: (String) -> Unit,
+    val shareText: (String) -> Unit,
+    val saveImage: (String) -> Unit,
+    val onEditImage: (ChatMessage) -> Unit,
+    val onBranchMessage: (ChatMessage) -> Unit,
+    val onRegenerate: (ChatMessage) -> Unit,
+    val onNavigateToBranch: (String) -> Unit
+)
+
+@Composable
+private fun ChatMessageList(
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    state: ChatMessageListState,
+    actions: ChatMessageActions
+) {
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        items(count = state.messages.size, key = { i -> state.messages[i].id }) { i ->
+            ChatMessageRow(index = i, state = state, actions = actions)
+        }
+        when (chatTailItem(state)) {
+            ChatTailItem.STREAMING -> item(key = "streaming") { StreamingMessageItem(state) }
+            ChatTailItem.WAITING -> item(key = "waiting-status") { WaitingStatusItem(state) }
+            ChatTailItem.TOOL_TIMELINE -> item(key = "tool-timeline") {
+                ToolExecutionTimeline(state.toolExecutionUpdates)
+            }
+            ChatTailItem.NONE -> Unit
+        }
+    }
+}
+
+private enum class ChatTailItem { STREAMING, WAITING, TOOL_TIMELINE, NONE }
+
+/** Which trailing item the list shows: streaming text first, then waiting status, then a lone tool timeline. */
+private fun chatTailItem(state: ChatMessageListState): ChatTailItem = when {
+    state.hasStreamingText -> ChatTailItem.STREAMING
+    state.showWaitingStatus -> ChatTailItem.WAITING
+    state.toolExecutionUpdates.isNotEmpty() &&
+        state.messages.lastOrNull()?.role != MessageRole.ASSISTANT -> ChatTailItem.TOOL_TIMELINE
+    else -> ChatTailItem.NONE
+}
+
+@Composable
+private fun ChatMessageRow(index: Int, state: ChatMessageListState, actions: ChatMessageActions) {
+    val message = state.messages[index]
+    when (message.role) {
+        MessageRole.SYSTEM -> AppearIn(message.id) { CompressedNotice() }
+        MessageRole.USER -> AppearIn(message.id) {
+            UserBubble(message.content, message.attachments, state.fontSize)
+        }
+        else -> AppearIn(message.id) {
+            AssistantMessageColumn(index = index, message = message, state = state, actions = actions)
+        }
+    }
+}
+
+@Composable
+private fun AssistantMessageColumn(
+    index: Int,
+    message: ChatMessage,
+    state: ChatMessageListState,
+    actions: ChatMessageActions
+) {
+    val isLast = index == state.messages.lastIndex
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (isLast && state.toolExecutionUpdates.isNotEmpty()) {
+            ToolExecutionTimeline(state.toolExecutionUpdates)
+        }
+        if (state.showCompletedTiming && isLast) {
+            GenerationStatus(
+                label = state.completedStatus,
+                elapsedSeconds = state.completedGenerationSeconds ?: 0L,
+                active = false
+            )
+        }
+        val branchIds = branchNavigationIds(message.id, message.branchChildren)
+        AssistantBlock(
+            text = message.content,
+            fontSize = state.fontSize,
+            imagePath = message.imagePath,
+            isError = message.status == MessageStatus.ERROR,
+            retryable = state.retryableAssistantMessages[index] && !state.isStreaming && !state.isSending,
+            onCopy = { actions.copyToClipboard(message.content) },
+            onShare = { actions.shareText(message.content) },
+            onEdit = { actions.onEditImage(message) },
+            onSave = { message.imagePath?.let(actions.saveImage) },
+            onBranch = { actions.onBranchMessage(message) },
+            onRetry = { actions.onRegenerate(message) }
+        )
+        if (branchIds.size > 1) {
+            BranchNavigator(
+                messageId = message.id,
+                branchMessageIds = branchIds,
+                onNavigate = actions.onNavigateToBranch
+            )
+        }
+    }
+}
+
+@Composable
+private fun StreamingMessageItem(state: ChatMessageListState) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state.generationActive) {
+            GenerationWorkCard(
+                status = GenerationWorkStatus(
+                    label = state.waitingStatus,
+                    elapsedSeconds = state.elapsedGenerationSeconds,
+                    stages = state.waitingStages
+                ),
+                updates = state.toolExecutionUpdates
+            )
+        } else {
+            ToolExecutionTimeline(state.toolExecutionUpdates)
+        }
+        AssistantBlock(
+            text = state.currentStreamingContent,
+            streaming = state.isStreaming,
+            fontSize = state.fontSize
+        )
+    }
+}
+
+@Composable
+private fun WaitingStatusItem(state: ChatMessageListState) {
+    GenerationWorkCard(
+        status = GenerationWorkStatus(
+            label = state.waitingStatus,
+            elapsedSeconds = state.elapsedGenerationSeconds,
+            stages = state.waitingStages
+        ),
+        updates = state.toolExecutionUpdates
+    )
+}
+
+/** Plain-text transcript of a chat, for sharing outside the app. */
+private fun chatTranscript(messages: List<ChatMessage>): String =
+    messages.filter { it.role != MessageRole.SYSTEM && it.content.isNotBlank() }
+        .joinToString("\n\n") { message ->
+            (if (message.role == MessageRole.USER) tx("You") else tx("Assistant")) + ":\n" + message.content
+        }

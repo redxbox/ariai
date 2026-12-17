@@ -285,10 +285,10 @@ class ProviderAndChatUiTest {
         val touchTarget = compose.onNodeWithTag("chat-send-button").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val visualButton = compose.onNodeWithTag("chat-send-button-visual", useUnmergedTree = true).assertIsDisplayed()
             .fetchSemanticsNode().boundsInRoot
-        val expectedVisualSize = with(compose.density) { 40.dp.toPx() }
+        val expectedVisualSize = with(compose.density) { 32.dp.toPx() }
         val minimumTouchSize = with(compose.density) { 48.dp.toPx() }
         assertTrue("send target should remain at least 48 dp", touchTarget.width >= minimumTouchSize && touchTarget.height >= minimumTouchSize)
-        assertTrue("send artwork should be 40 dp and visibly smaller than its target", kotlin.math.abs(visualButton.width - expectedVisualSize) < 1f)
+        assertTrue("send artwork should be 32 dp and visibly smaller than its 48 dp target", kotlin.math.abs(visualButton.width - expectedVisualSize) < 1f)
         assertTrue("send artwork should remain square", kotlin.math.abs(visualButton.width - visualButton.height) < 1f)
 
         compose.onNodeWithTag("chat-title-text").performClick()

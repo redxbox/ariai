@@ -1,6 +1,8 @@
 package com.ariai.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
@@ -22,6 +24,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,20 +36,33 @@ import com.ariai.app.util.tx
 private val Ink: Color @Composable @ReadOnlyComposable get() = AriInk
 private val Muted: Color @Composable @ReadOnlyComposable get() = AriMuted
 
+/** What the empty chat screen shows about the active agent and the selected model. */
+internal class WelcomeContent(
+    val activeAgent: Agent?,
+    val compactWelcome: Boolean,
+    val selectedModelReady: Boolean,
+    val modelSetupMessage: String,
+    val providers: List<Provider>,
+    val currentProvider: Provider?,
+    val agentToolsSummary: List<String>,
+    val agentExamples: List<String>
+)
+
 @Composable
 internal fun EmptyChatWelcome(
     modifier: Modifier,
-    activeAgent: Agent?,
-    compactWelcome: Boolean,
-    selectedModelReady: Boolean,
-    modelSetupMessage: String,
-    providers: List<Provider>,
-    currentProvider: Provider?,
-    agentToolsSummary: List<String>,
-    agentExamples: List<String>,
+    content: WelcomeContent,
     onManageProviders: () -> Unit,
     onInputTextChange: (String) -> Unit
 ) {
+    val activeAgent = content.activeAgent
+    val compactWelcome = content.compactWelcome
+    val selectedModelReady = content.selectedModelReady
+    val modelSetupMessage = content.modelSetupMessage
+    val providers = content.providers
+    val currentProvider = content.currentProvider
+    val agentToolsSummary = content.agentToolsSummary
+    val agentExamples = content.agentExamples
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center
@@ -59,72 +75,9 @@ internal fun EmptyChatWelcome(
             verticalArrangement = Arrangement.spacedBy(if (compactWelcome) 6.dp else 10.dp)
         ) {
             if (activeAgent == null) {
-                Text(
-                    text = "AriAI",
-                    modifier = Modifier.testTag("empty-chat-watermark"),
-                    color = Ink.copy(alpha = 0.16f),
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 34.sp,
-                    letterSpacing = 2.sp,
-                    textAlign = TextAlign.Center,
-                    style = TextStyle(
-                        shadow = Shadow(
-                            color = AriCard.copy(alpha = 0.72f),
-                            offset = Offset(0f, 1f),
-                            blurRadius = 0f
-                        )
-                    )
-                )
+                WelcomeWatermark()
             } else {
-                Box(
-                    modifier = Modifier.size(if (compactWelcome) 38.dp else 48.dp)
-                        .clip(CircleShape)
-                        .background(AriAccentSoft),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        activeAgent.avatar,
-                        fontSize = if (compactWelcome) 18.sp else 22.sp
-                    )
-                }
-                Text(
-                    activeAgent.name,
-                    modifier = Modifier.testTag("welcome-agent-name"),
-                    color = Muted,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 10.sp,
-                    letterSpacing = 1.2.sp
-                )
-                Text(
-                    tx("How can I help you?"),
-                    color = Ink,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = if (compactWelcome) 17.sp else 19.sp,
-                    textAlign = TextAlign.Center
-                )
-                activeAgent?.description?.takeIf { it.isNotBlank() }?.let { description ->
-                    Text(
-                        description,
-                        modifier = Modifier.fillMaxWidth().testTag("welcome-agent-description"),
-                        color = Muted,
-                        fontSize = 12.sp,
-                        textAlign = TextAlign.Center,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (agentToolsSummary.isNotEmpty()) {
-                    Text(
-                        "${tx("Tools")}: ${agentToolsSummary.joinToString(" · ")}",
-                        modifier = Modifier.fillMaxWidth().testTag("welcome-agent-tools"),
-                        color = AriAccent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                AgentWelcomeHeader(agent = activeAgent, compactWelcome = compactWelcome, toolsSummary = agentToolsSummary)
                 if (!selectedModelReady) {
                     Text(
                         modelSetupMessage,
@@ -132,22 +85,17 @@ internal fun EmptyChatWelcome(
                         fontSize = 13.sp,
                         textAlign = TextAlign.Center
                     )
+                    if (!compactWelcome) {
+                        GettingStartedCard(
+                            hasProvider = providers.isNotEmpty(),
+                            hasModel = selectedModelReady,
+                            onManageProviders = onManageProviders
+                        )
+                    }
                     if (!compactWelcome && providers.isNotEmpty() &&
                         (currentProvider == null || currentProvider.models.isEmpty())
                     ) {
-                        Button(
-                            onClick = onManageProviders,
-                            shape = RoundedCornerShape(20.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = AriAccentSoft,
-                                contentColor = AriAccent
-                            ),
-                            elevation = ButtonDefaults.buttonElevation(defaultElevation = 1.dp, pressedElevation = 0.dp)
-                        ) {
-                            Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(7.dp))
-                            Text(tx("Manage providers"), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                        }
+                        ManageProvidersButton(onClick = onManageProviders)
                     }
                 } else if (!compactWelcome) {
                     Text(
@@ -156,60 +104,249 @@ internal fun EmptyChatWelcome(
                         fontSize = 13.sp,
                         textAlign = TextAlign.Center
                     )
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth().testTag("welcome-suggestions"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(horizontal = 4.dp)
-                    ) {
-                        if (agentExamples.isNotEmpty()) {
-                            agentExamples.forEachIndexed { index, example ->
-                                item(key = "agent-example:$index") {
-                                    AssistChip(
-                                        onClick = { onInputTextChange(example) },
-                                        modifier = Modifier.testTag("agent-example-$index"),
-                                        label = {
-                                            Text(example, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        },
-                                        leadingIcon = {
-                                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        },
-                                        colors = AssistChipDefaults.assistChipColors(
-                                            containerColor = AriCard,
-                                            labelColor = Ink,
-                                            leadingIconContentColor = AriAccent
-                                        )
-                                    )
-                                }
-                            }
-                        } else {
-                            item(key = "suggestion:brainstorm") {
-                                AssistChip(
-                                    onClick = { onInputTextChange(tx("Help me brainstorm a few ideas.")) },
-                                    label = { Text(tx("Brainstorm")) },
-                                    leadingIcon = { Icon(Icons.Default.Lightbulb, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                    colors = AssistChipDefaults.assistChipColors(
-                                        containerColor = AriCard,
-                                        labelColor = Ink,
-                                        leadingIconContentColor = AriAccent
-                                    )
-                                )
-                            }
-                            item(key = "suggestion:summarize") {
-                                AssistChip(
-                                    onClick = { onInputTextChange(tx("Summarize this for me.")) },
-                                    label = { Text(tx("Summarize")) },
-                                    leadingIcon = { Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                    colors = AssistChipDefaults.assistChipColors(
-                                        containerColor = AriCard,
-                                        labelColor = Ink,
-                                        leadingIconContentColor = AriAccent
-                                    )
-                                )
-                            }
-                        }
-                    }
+                    AgentSuggestionRow(examples = agentExamples, onInputTextChange = onInputTextChange)
                 }
             }
+        }
+    }
+}
+
+/** The brand mark shown on an empty chat when no agent is selected. */
+@Composable
+private fun WelcomeWatermark() {
+    Text(
+        text = "AriAi",
+        modifier = Modifier.testTag("empty-chat-watermark"),
+        color = Ink.copy(alpha = 0.16f),
+        fontWeight = FontWeight.Medium,
+        fontSize = 34.sp,
+        letterSpacing = 2.sp,
+        textAlign = TextAlign.Center,
+        style = TextStyle(
+            shadow = Shadow(
+                color = AriCard.copy(alpha = 0.72f),
+                offset = Offset(0f, 1f),
+                blurRadius = 0f
+            )
+        )
+    )
+}
+
+/** Avatar, name, title and tool summary for the active agent. */
+@Composable
+private fun AgentWelcomeHeader(agent: Agent, compactWelcome: Boolean, toolsSummary: List<String>) {
+    Box(
+        modifier = Modifier.size(if (compactWelcome) 38.dp else 48.dp)
+            .clip(CircleShape)
+            .background(AriAccentSoft),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            agent.avatar,
+            fontSize = if (compactWelcome) 18.sp else 22.sp
+        )
+    }
+    Text(
+        agent.name,
+        modifier = Modifier.testTag("welcome-agent-name"),
+        color = Muted,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 10.sp,
+        letterSpacing = 1.2.sp
+    )
+    Text(
+        tx("How can I help you?"),
+        color = Ink,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = if (compactWelcome) 17.sp else 19.sp,
+        textAlign = TextAlign.Center
+    )
+    agent.description.takeIf { it.isNotBlank() }?.let { description ->
+        Text(
+            description,
+            modifier = Modifier.fillMaxWidth().testTag("welcome-agent-description"),
+            color = Muted,
+            fontSize = 12.sp,
+            textAlign = TextAlign.Center,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+    if (toolsSummary.isNotEmpty()) {
+        Text(
+            "${tx("Tools")}: ${toolsSummary.joinToString(" · ")}",
+            modifier = Modifier.fillMaxWidth().testTag("welcome-agent-tools"),
+            color = AriAccent,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/** Horizontal starter chips: the agent's own examples, or the general suggestions. */
+@Composable
+private fun AgentSuggestionRow(examples: List<String>, onInputTextChange: (String) -> Unit) {
+    LazyRow(
+        modifier = Modifier.fillMaxWidth().testTag("welcome-suggestions"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(horizontal = 4.dp)
+    ) {
+        if (examples.isNotEmpty()) {
+            examples.forEachIndexed { index, example ->
+                item(key = "agent-example:$index") {
+                    AssistChip(
+                        onClick = { onInputTextChange(example) },
+                        modifier = Modifier.testTag("agent-example-$index"),
+                        label = {
+                            Text(example, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        colors = AssistChipDefaults.assistChipColors(
+                            containerColor = AriCard,
+                            labelColor = Ink,
+                            leadingIconContentColor = AriAccent
+                        )
+                    )
+                }
+            }
+        } else {
+            item(key = "suggestion:brainstorm") {
+                WelcomeSuggestionChip(
+                    label = tx("Brainstorm"),
+                    icon = Icons.Default.Lightbulb,
+                    onClick = { onInputTextChange(tx("Help me brainstorm a few ideas.")) }
+                )
+            }
+            item(key = "suggestion:summarize") {
+                WelcomeSuggestionChip(
+                    label = tx("Summarize"),
+                    icon = Icons.Default.Description,
+                    onClick = { onInputTextChange(tx("Summarize this for me.")) }
+                )
+            }
+        }
+    }
+}
+
+/** Shared style for the starter chips on the empty chat screen. */
+@Composable
+private fun WelcomeSuggestionChip(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+    AssistChip(
+        onClick = onClick,
+        label = { Text(label) },
+        leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
+        colors = AssistChipDefaults.assistChipColors(
+            containerColor = AriCard,
+            labelColor = Ink,
+            leadingIconContentColor = AriAccent
+        )
+    )
+}
+
+/** Opens provider settings when no usable model is selected. */
+@Composable
+private fun ManageProvidersButton(onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = AriAccentSoft,
+            contentColor = AriAccent
+        ),
+        elevation = ButtonDefaults.buttonElevation(defaultElevation = 1.dp, pressedElevation = 0.dp)
+    ) {
+        Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(17.dp))
+        Spacer(Modifier.width(7.dp))
+        Text(tx("Manage providers"), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+    }
+}
+
+/** Three-step guide for first-time users. Each step shows whether it is done. */
+@Composable
+private fun GettingStartedCard(hasProvider: Boolean, hasModel: Boolean, onManageProviders: () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().testTag("getting-started-card"),
+        shape = RoundedCornerShape(18.dp),
+        color = AriCard,
+        border = BorderStroke(0.75.dp, AriLine)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                tx("Get started in 3 steps"),
+                color = Ink,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp
+            )
+            GettingStartedStep(
+                number = 1,
+                title = tx("Add an AI provider"),
+                subtitle = tx("OpenAI, Gemini, Claude, Ollama or any compatible API"),
+                done = hasProvider,
+                onClick = onManageProviders
+            )
+            GettingStartedStep(
+                number = 2,
+                title = tx("Choose a model"),
+                subtitle = tx("Tap \"Choose model\" at the top of the chat"),
+                done = hasModel,
+                onClick = null
+            )
+            GettingStartedStep(
+                number = 3,
+                title = tx("Send your first message"),
+                subtitle = tx("Type below and press send"),
+                done = false,
+                onClick = null
+            )
+        }
+    }
+}
+
+@Composable
+private fun GettingStartedStep(
+    number: Int,
+    title: String,
+    subtitle: String,
+    done: Boolean,
+    onClick: (() -> Unit)?
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .let { if (onClick != null) it.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick) else it },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(if (done) AriTileGreen else AriTileBlue),
+            contentAlignment = Alignment.Center
+        ) {
+            if (done) {
+                Icon(Icons.Default.Check, contentDescription = null, tint = AriTileGreenInk, modifier = Modifier.size(16.dp))
+            } else {
+                Text("$number", color = AriMenuInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                title,
+                color = if (done) Muted else Ink,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                textDecoration = if (done) TextDecoration.LineThrough else null
+            )
+            Text(subtitle, color = Muted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }

@@ -223,7 +223,8 @@ class MCPConnection internal constructor(
             McpOutputSanitizer.wrapToolResult(rawResult, authSecret)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            com.ariai.app.util.AppLog.warn(e, "MCPClient.kt")
             // Do not carry remote error text or stack details into the model's tool-result message.
             throw IOException(McpOutputSanitizer.safeToolFailureMessage())
         }
@@ -335,7 +336,7 @@ class MCPClient(
                 put("protocolVersion", MCP_PROTOCOL_VERSION)
                 put("capabilities", buildJsonObject {})
                 put("clientInfo", buildJsonObject {
-                    put("name", "AriAI")
+                    put("name", "AriAi")
                     put("version", CLIENT_VERSION)
                 })
             })

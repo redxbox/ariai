@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.ariai.app.ui.theme.AriMenuInk
 import com.ariai.app.ui.theme.AriError
 import com.ariai.app.ui.theme.AriMenuBlueEnd
 import com.ariai.app.ui.theme.AriMenuBlueStart
@@ -44,6 +45,6 @@ fun MenuIconBadge(
         modifier = modifier.size(badgeSize).clip(RoundedCornerShape(11.dp)).background(badgeBrush),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(iconSize))
+        Icon(icon, contentDescription = null, tint = if (tone == MenuIconTone.Danger) Color.White else AriMenuInk, modifier = Modifier.size(iconSize))
     }
 }

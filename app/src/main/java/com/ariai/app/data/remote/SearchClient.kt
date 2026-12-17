@@ -66,7 +66,8 @@ class SearchClient(
             parseBingRss(query, body)
         } catch (failure: IOException) {
             throw failure
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            com.ariai.app.util.AppLog.warn(e, "SearchClient.kt")
             throw IOException("Bing Search returned an invalid RSS response")
         }
     }

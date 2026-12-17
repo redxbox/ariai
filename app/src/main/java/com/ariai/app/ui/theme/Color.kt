@@ -1,33 +1,40 @@
 package com.ariai.app.ui.theme
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
 
-// Deep teal is AriAI's primary action color; mint and coral are reserved for soft states.
-val AriAccent = Color(0xFF0E6470)
-val AriAccentLight = Color(0xFF9DD8D0)
-val AriAccentDark = Color(0xFF094B53)
-val AriAccentSoft = Color(0xFFDDF2EE)
-val AriAccentGreen = Color(0xFF26725C)
-val AriAccentGreenSoft = Color(0xFFDDF2E9)
+// Brand palette: teal #1A9CB6 is the accent (buttons, switches, selected states);
+// light blue #D3E3FD is the soft tint behind it. Neutrals stay icy grey/ink.
+val AriAccent: Color @Composable @ReadOnlyComposable get() = LocalAriPalette.current.accent
+val AriAccentSoft: Color @Composable @ReadOnlyComposable get() = LocalAriPalette.current.icy
+val AriOnAccent: Color @Composable @ReadOnlyComposable get() = LocalAriPalette.current.onAccent
 
-// Menu accent stops sampled from the supplied Mi Mover screenshot (1220 x 2712 JPEG).
-// Each is the median RGB from an unobstructed 90 x 60 px patch near the top of its card:
-// mint left/right at (140, 1940)/(460, 1940), blue left/right at (710, 1940)/(1020, 1940).
-val AriMenuMintStart = Color(0xFF54DEBD)
-val AriMenuMintEnd = Color(0xFF59E0BF)
-val AriMenuBlueStart = Color(0xFF63B3FE)
-val AriMenuBlueEnd = Color(0xFF64BCFD)
-// Sampled dark label/foreground color from the same reference, used on the bright menu accents.
-val AriMenuInk = Color(0xFF333333)
+// Menu badges and the drawer header use icy grey stops (no hue), with dark ink on top.
+val AriMenuMintStart = Color(0xFFD3E3FD)
+val AriMenuMintEnd = Color(0xFFD3E3FD)
+val AriMenuBlueStart = Color(0xFFD3E3FD)
+val AriMenuBlueEnd = Color(0xFFD3E3FD)
+val AriMenuInk = Color(0xFF12181C)
+
+// Colourful icon tiles (settings and menus): soft background with a deep ink glyph.
+val AriTileBlue = Color(0xFFD3E3FD)       // bright icy blue
+val AriTileBlueInk = Color(0xFF0B4A6E)
+val AriTilePurple = Color(0xFFE3D8FB)
+val AriTilePurpleInk = Color(0xFF4A2D9C)
+val AriTileGreen = Color(0xFFCDF2E4)      // icy green
+val AriTileGreenInk = Color(0xFF0E6B52)
+val AriTileOrange = Color(0xFFFFDCB8)
+val AriTileOrangeInk = Color(0xFF8F4400)
 
 val AriError = Color(0xFFAD4A42)
 val AriErrorSoft = Color(0xFFFBE6E2)
 
-// Soft brand colours for providers and tags (kept light, like the reference).
-val AriOpenAI = Color(0xFF2E9E84)
-val AriGemini = Color(0xFF5B82C9)
-val AriAnthropic = Color(0xFFC9785A)
-val AriOllama = Color(0xFF4A4A55)
-val AriCustom = Color(0xFF8C6FB5)
+// Brand marks for providers: monochrome ink tones, so no brand adds blue or green.
+val AriOpenAI = Color(0xFF10A37F)
+val AriGemini = Color(0xFF4285F4)
+val AriAnthropic = Color(0xFFD97757)
+val AriOllama = Color(0xFF1F2328)
+val AriCustom = Color(0xFF4FA8C8)
 val AriTagAmberBg = Color(0xFFF4E2B8)
 val AriTagAmberFg = Color(0xFF785D2C)

@@ -117,7 +117,7 @@ fun AttachmentSheet(
                 AttachmentActionRow(
                     icon = Icons.Outlined.Image,
                     title = tx("Create images"),
-                    subtitle = tx("Visualise and edit"),
+                    subtitle = tx("Describe a picture and get it"),
                     tag = "attachment-action-create-images"
                 ) { onDismiss(); onImage() }
                 AttachmentActionRow(
@@ -256,6 +256,69 @@ fun ThinkingDepthSheet(
 /** Compact local-service picker plus the existing Gemini/Anthropic native-search path. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+private fun SearchSheetHeader() {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(18.dp)).background(AriAccentSoft),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Default.Public, contentDescription = null, tint = Accent, modifier = Modifier.size(23.dp))
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(tx("Web search"), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+            Text(
+                tx("Choose how AriAi searches for your next answer."),
+                fontSize = 12.sp,
+                color = Ink.copy(alpha = 0.58f),
+                lineHeight = 16.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchModeTabs(
+    mode: SearchMode,
+    localProvider: String,
+    onModeChange: (SearchMode) -> Unit,
+    onSearchProviderChange: (String) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(AriPaper).padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        SearchModeTab(
+            label = "Local Search",
+            icon = Icons.Default.Public,
+            selected = mode == SearchMode.LOCAL,
+            tag = "search-mode-local",
+            modifier = Modifier.weight(1f)
+        ) {
+            onSearchProviderChange(localProvider)
+            onModeChange(SearchMode.LOCAL)
+        }
+        SearchModeTab(
+            label = "Built-in",
+            icon = Icons.Default.AutoAwesome,
+            selected = mode == SearchMode.MODEL,
+            tag = "search-mode-model",
+            modifier = Modifier.weight(1f)
+        ) { onModeChange(SearchMode.MODEL) }
+        SearchModeTab(
+            label = "Off",
+            icon = Icons.Default.Close,
+            selected = mode == SearchMode.OFF,
+            tag = "search-mode-off",
+            modifier = Modifier.weight(1f)
+        ) { onModeChange(SearchMode.OFF) }
+    }
+}
+
+@Composable
 fun SearchSheet(
     mode: SearchMode,
     providers: List<Provider>,
@@ -292,57 +355,14 @@ fun SearchSheet(
                 .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
-                    modifier = Modifier.size(42.dp).clip(RoundedCornerShape(18.dp)).background(AriAccentSoft),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.Public, contentDescription = null, tint = Accent, modifier = Modifier.size(23.dp))
-                }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(tx("Web search"), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Ink)
-                    Text(
-                        tx("Choose how AriAI searches for your next answer."),
-                        fontSize = 12.sp,
-                        color = Ink.copy(alpha = 0.58f),
-                        lineHeight = 16.sp
-                    )
-                }
-            }
+            SearchSheetHeader()
 
-            Row(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(AriPaper).padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                SearchModeTab(
-                    label = "Local Search",
-                    icon = Icons.Default.Public,
-                    selected = mode == SearchMode.LOCAL,
-                    tag = "search-mode-local",
-                    modifier = Modifier.weight(1f)
-                ) {
-                    onSearchProviderChange(localProvider)
-                    onModeChange(SearchMode.LOCAL)
-                }
-                SearchModeTab(
-                    label = "Built-in",
-                    icon = Icons.Default.AutoAwesome,
-                    selected = mode == SearchMode.MODEL,
-                    tag = "search-mode-model",
-                    modifier = Modifier.weight(1f)
-                ) { onModeChange(SearchMode.MODEL) }
-                SearchModeTab(
-                    label = "Off",
-                    icon = Icons.Default.Close,
-                    selected = mode == SearchMode.OFF,
-                    tag = "search-mode-off",
-                    modifier = Modifier.weight(1f)
-                ) { onModeChange(SearchMode.OFF) }
-            }
+            SearchModeTabs(
+                mode = mode,
+                localProvider = localProvider,
+                onModeChange = onModeChange,
+                onSearchProviderChange = onSearchProviderChange
+            )
 
             AnimatedVisibility(visible = mode == SearchMode.LOCAL) {
                 LocalSearchProviderPicker(
@@ -398,7 +418,7 @@ private fun SearchModeTab(
         label = "search-mode-background"
     )
     val contentColor by animateColorAsState(
-        targetValue = if (selected) Color.White else Ink.copy(alpha = 0.68f),
+        targetValue = if (selected) AriOnAccent else Ink.copy(alpha = 0.68f),
         animationSpec = androidx.compose.animation.core.tween(durationMillis = 190),
         label = "search-mode-content"
     )

@@ -6,6 +6,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.parcelize")
     id("com.google.devtools.ksp")
     id("androidx.room")
+    id("io.sentry.android.gradle")
 }
 
 val releaseKeystorePath = System.getenv("ARIAI_RELEASE_KEYSTORE_FILE")
@@ -21,6 +22,20 @@ if (releaseSigningConfigured) {
     require(file(requireNotNull(releaseKeystorePath)).isFile) { "The configured release keystore file does not exist." }
 }
 
+// Store builds: -PariaiStore=myket or -PariaiStore=bazaar. Default "github" keeps the existing direct-download build.
+val ariaiStore: String = (findProperty("ariaiStore") as String?)?.trim()?.ifBlank { null } ?: "github"
+require(ariaiStore in setOf("github", "myket", "bazaar")) { "ariaiStore must be github, myket, or bazaar." }
+val storePackage = when (ariaiStore) {
+    "myket" -> "ir.mservices.market"
+    "bazaar" -> "com.farsitel.bazaar"
+    else -> ""
+}
+val storeUpdateUri = when (ariaiStore) {
+    "myket" -> "myket://check-update?id=com.ariai.app"
+    "bazaar" -> "bazaar://details?id=com.ariai.app"
+    else -> ""
+}
+
 android {
     namespace = "com.ariai.app"
     compileSdk = 36
@@ -29,9 +44,29 @@ android {
         applicationId = "com.ariai.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "2.3.0-stable"
+        versionCode = 7
+        versionName = "2.3.2-stable"
         manifestPlaceholders["appAuthRedirectScheme"] = "com.ariai.app"
+        buildConfigField("String", "STORE", "\"$ariaiStore\"")
+        buildConfigField("String", "STORE_PACKAGE", "\"$storePackage\"")
+        buildConfigField("String", "UPDATE_URI", "\"$storeUpdateUri\"")
+        // Crash reporting DSN comes from CI secret SENTRY_DSN. Anything that is not a plain https
+        // ingest URL becomes empty, which disables the SDK entirely.
+        val sentryDsn = (System.getenv("SENTRY_DSN") ?: "").trim()
+            .takeIf { it.startsWith("https://") && it.contains("ingest") && !it.any { c -> c == '"' || c.isWhitespace() } }
+            ?: ""
+        buildConfigField("String", "SENTRY_DSN", "\"$sentryDsn\"")
+
+        // Crypto donation details come from CI secrets DONATION_CRYPTO_ADDRESS and
+        // DONATION_CRYPTO_NETWORK. Empty means the donate option is hidden in the app.
+        val donationAddress = (System.getenv("DONATION_CRYPTO_ADDRESS") ?: "").trim()
+            .takeIf { it.length in 20..120 && it.all { c -> c.isLetterOrDigit() } }
+            ?: ""
+        val donationNetwork = (System.getenv("DONATION_CRYPTO_NETWORK") ?: "").trim()
+            .filter { it.isLetterOrDigit() || it == ' ' || it == '-' || it == '(' || it == ')' || it == '/' }
+            .take(40)
+        buildConfigField("String", "DONATION_CRYPTO_ADDRESS", "\"$donationAddress\"")
+        buildConfigField("String", "DONATION_CRYPTO_NETWORK", "\"$donationNetwork\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -105,6 +140,8 @@ dependencies {
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     // Core
     implementation("androidx.core:core-ktx:1.12.0")
+    // Crash reporting. Only starts when SENTRY_DSN is set and the user has turned it on.
+    implementation("io.sentry:sentry-android:8.67.0")
     implementation("androidx.activity:activity-compose:1.8.2")
     
     // Compose BOM
@@ -163,4 +200,21 @@ dependencies {
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+// Sentry: upload the R8 mapping so release stack traces are readable.
+// The upload runs only when SENTRY_AUTH_TOKEN is set (CI release jobs). Without it, the plugin
+// only generates the build UUID and nothing leaves the machine.
+// The SDK version comes from our own dependency above, so the plugin must not install another one.
+sentry {
+    val sentryToken = (System.getenv("SENTRY_AUTH_TOKEN") ?: "").trim()
+    org.set("ariai-ys")
+    projectName.set("ariai")
+    authToken.set(sentryToken)
+    includeProguardMapping.set(true)
+    autoUploadProguardMapping.set(sentryToken.isNotEmpty())
+    uploadNativeSymbols.set(false)
+    includeSourceContext.set(false)
+    tracingInstrumentation { enabled.set(false) }
+    autoInstallation { enabled.set(false) }
 }

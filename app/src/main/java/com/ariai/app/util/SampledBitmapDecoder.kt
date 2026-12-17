@@ -38,7 +38,7 @@ internal fun decodeSampledBitmapFromUriBlocking(
     }.isSuccess
     if (!boundsRead || !bounds.hasValidDimensions()) return null
 
-    return decodeWithFallback(bounds.outWidth, bounds.outHeight, maxDimension) { sample ->
+    return decodeWithFallback(bounds, maxDimension) { sample ->
         runCatching {
             resolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, decodeOptions(sample, mimeType ?: bounds.outMimeType))
@@ -65,7 +65,7 @@ internal fun decodeSampledBitmapFromPathBlocking(
     }.isSuccess
     if (!boundsRead || !bounds.hasValidDimensions()) return null
 
-    return decodeWithFallback(bounds.outWidth, bounds.outHeight, maxDimension) { sample ->
+    return decodeWithFallback(bounds, maxDimension) { sample ->
         runCatching {
             FileInputStream(path).use { stream ->
                 BitmapFactory.decodeStream(stream, null, decodeOptions(sample, bounds.outMimeType))
@@ -91,7 +91,7 @@ internal fun decodeSampledBitmapFromBytesBlocking(
     val boundsRead = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds) }.isSuccess
     if (!boundsRead || !bounds.hasValidDimensions()) return null
 
-    return decodeWithFallback(bounds.outWidth, bounds.outHeight, maxDimension) { sample ->
+    return decodeWithFallback(bounds, maxDimension) { sample ->
         runCatching {
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions(sample, bounds.outMimeType))
         }.getOrNull()
@@ -99,17 +99,17 @@ internal fun decodeSampledBitmapFromBytesBlocking(
 }
 
 private inline fun decodeWithFallback(
-    width: Int,
-    height: Int,
+    bounds: BitmapFactory.Options,
     maxDimension: Int,
     decode: (sampleSize: Int) -> Bitmap?
 ): Bitmap? {
     val safeEdge = maxDimension.coerceIn(1, MAX_BITMAP_EDGE)
-    var sampleSize = calculateSampleSize(width, height, safeEdge)
+    var sampleSize = calculateSampleSize(bounds.outWidth, bounds.outHeight, safeEdge)
     repeat(MAX_DECODE_ATTEMPTS) {
         try {
             decode(sampleSize)?.let { return it }
-        } catch (_: OutOfMemoryError) {
+        } catch (e: OutOfMemoryError) {
+            com.ariai.app.util.AppLog.warn(e, "SampledBitmapDecoder.kt")
             // Retry at a smaller scale if this device has less free memory than expected.
         }
         if (sampleSize >= (1 shl 29)) return null

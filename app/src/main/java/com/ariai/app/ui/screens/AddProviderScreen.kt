@@ -153,6 +153,18 @@ fun AddProviderScreen(
     var showAddModel by remember { mutableStateOf(false) }
     var modelFilter by remember { mutableStateOf("") }
     var modelsExpanded by remember { mutableStateOf(false) }
+    var editingModel by remember { mutableStateOf<AIModel?>(null) }
+    editingModel?.let { model ->
+        ModelCapabilitiesDialog(
+            model = model,
+            onSave = { edited ->
+                models = models.map { if (it.id == edited.id) edited else it }
+                modelsEdited = true
+                editingModel = null
+            },
+            onDismiss = { editingModel = null }
+        )
+    }
     var headers by remember { mutableStateOf(initialProvider?.customHeaders?.map { it.key to it.value }.orEmpty()) }
     var customBody by remember { mutableStateOf(initialProvider?.customBody.orEmpty()) }
     val scope = rememberCoroutineScope()
@@ -204,7 +216,8 @@ fun AddProviderScreen(
             } catch (cancelled: CancellationException) {
                 checkingConnection = false
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                com.ariai.app.util.AppLog.warn(e, "ProviderScreen.kt")
                 ConnectionResult.Failed(
                     problem = tx("Could not connect"),
                     hint = tx("Check your connection, or the Base URL.")
@@ -284,9 +297,11 @@ fun AddProviderScreen(
     ClearFocusOnScroll(modelListState)
     if (showConnectionDialog) {
         ProviderConnectionDialog(
-            providerName = name.trim().ifBlank { tx("New provider") },
-            checking = checkingConnection,
-            result = connectionResult,
+            state = ConnectionDialogState(
+                providerName = name.trim().ifBlank { tx("New provider") },
+                checking = checkingConnection,
+                result = connectionResult
+            ),
             onRetry = { runConnectionCheck() },
             onDismiss = { showConnectionDialog = false }
         )
@@ -351,9 +366,11 @@ fun AddProviderScreen(
             // bottom dock as soon as the user dismisses the IME.
             if (!isImeVisible) {
                 ProviderActionBar(
-                    fetching = fetching,
-                    checkingConnection = checkingConnection,
-                    canSave = canSave && !fetching,
+                    state = ProviderActionState(
+                        fetching = fetching,
+                        checkingConnection = checkingConnection,
+                        canSave = canSave && !fetching
+                    ),
                     onSave = { saveProviderDraft() },
                     onCheckConnection = { if (!checkingConnection && !fetching) runConnectionCheck() }
                 )
@@ -373,7 +390,7 @@ fun AddProviderScreen(
                     onToggle = { enabled = it }
                 )
                 SegmentedTabs(
-                    labels = listOf(tx("Connection"), tx("Models")),
+                    labels = listOf(tx("Configuration"), tx("Models"), tx("Advanced Settings")),
                     selected = tab,
                     onSelect = { tab = it }
                 )
@@ -452,7 +469,7 @@ fun AddProviderScreen(
                             }
                         } else {
                             Text(
-                                tx("Uses OAuth 2.0 Authorization Code with PKCE for native public clients. AriAI never stores a client secret."),
+                                tx("Uses OAuth 2.0 Authorization Code with PKCE for native public clients. AriAi never stores a client secret."),
                                 fontSize = 12.sp,
                                 color = AriInk.copy(alpha = 0.62f)
                             )
@@ -534,8 +551,8 @@ fun AddProviderScreen(
                     }
                 }
             }
-
-
+            } else if (tab == 2) {
+            // Advanced settings tab: custom headers and body. Collapsed card kept for the same layout.
             // Advanced: collapsed by default. Headers and body are sent to every model of this provider.
             item {
                 Surface(
@@ -583,7 +600,7 @@ fun AddProviderScreen(
                 }
             }
 
-            } else {
+            } else if (tab == 1) {
             // Models: one grouped list. Fetch fills it from the API; rows can be removed.
             item {
                 Surface(
@@ -642,6 +659,8 @@ fun AddProviderScreen(
                             ModelRow(
                                 model = model,
                                 color = AriInk,
+                                onToggle = { on -> models = models.map { if (it.id == model.id) it.copy(enabled = on) else it } },
+                                onEdit = { editingModel = model },
                                 onRemove = { models = models.filterNot { it.id == model.id } }
                             )
                         }
@@ -689,9 +708,20 @@ fun AddProviderScreen(
 
 
 @Composable
-private fun ModelRow(model: AIModel, color: Color, onRemove: () -> Unit) {
+private fun ModelRow(
+    model: AIModel,
+    color: Color,
+    onToggle: (Boolean) -> Unit,
+    onEdit: () -> Unit,
+    onRemove: () -> Unit
+) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+        // Tapping the row opens the capability sheet, the same as the pencil button.
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onEdit)
+            .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)
+            .testTag("provider-model-row"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -702,12 +732,24 @@ private fun ModelRow(model: AIModel, color: Color, onRemove: () -> Unit) {
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(model.displayName, fontWeight = FontWeight.Medium, fontSize = 14.sp, color = AriInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                model.displayName,
+                fontWeight = FontWeight.Medium,
+                fontSize = 14.sp,
+                color = if (model.enabled) AriInk else AriMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             Text(model.id, fontSize = 11.sp, color = AriMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val tags = buildList {
                 if (model.supportsVision) add(Triple(tx("Vision"), AriAccentSoft, AriAccent))
+                if (model.supportsAudioInput) add(Triple(tx("Audio input"), AriAccentSoft, AriAccent))
+                if (model.supportsVideoInput) add(Triple(tx("Video input"), AriAccentSoft, AriAccent))
                 if (model.supportsFunctionCalling) add(Triple(tx("Tools"), AriAccentSoft, AriAccent))
                 if (model.supportsImageGen) add(Triple(tx("Image"), AriTagAmberBg, AriTagAmberFg))
+                if (model.supportsReasoning) add(Triple(tx("Reasoning"), AriAccentSoft, AriAccent))
+                if (model.supportsVideoGen) add(Triple(tx("Video output"), AriTagAmberBg, AriTagAmberFg))
+                if (model.supportsAudioGen) add(Triple(tx("Audio output"), AriTagAmberBg, AriTagAmberFg))
                 if ("google_search" in model.builtInTools) add(Triple(tx("Search"), AriTagAmberBg, AriTagAmberFg))
                 if ("url_context" in model.builtInTools) add(Triple("URL", AriTagAmberBg, AriTagAmberFg))
             }
@@ -716,6 +758,15 @@ private fun ModelRow(model: AIModel, color: Color, onRemove: () -> Unit) {
                     tags.forEach { (label, bg, fg) -> ModelTag(label, bg, fg) }
                 }
             }
+        }
+        Switch(
+            checked = model.enabled,
+            onCheckedChange = onToggle,
+            modifier = Modifier.testTag("provider-model-enabled"),
+            colors = SwitchDefaults.colors(checkedTrackColor = AriAccent)
+        )
+        IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Default.Edit, contentDescription = tx("Edit capabilities"), tint = AriMuted, modifier = Modifier.size(18.dp))
         }
         IconButton(onClick = onRemove, modifier = Modifier.size(48.dp)) {
             Icon(Icons.Default.Close, contentDescription = tx("Remove model"), tint = AriMuted, modifier = Modifier.size(18.dp))
@@ -785,11 +836,43 @@ internal fun mergeFetched(current: List<AIModel>, fetched: List<AIModel>): List<
                 builtInTools = old.builtInTools,
                 headers = old.headers,
                 customBody = old.customBody,
-                outputsText = old.outputsText && fresh.outputsText
+                outputsText = old.outputsText && fresh.outputsText,
+                enabled = old.enabled,
+                supportsReasoning = old.supportsReasoning,
+                useResponseApi = old.useResponseApi,
+                includeHistoryReasoning = old.includeHistoryReasoning
+            )
+        } else if (old.capabilityOverridden) {
+            // The user set these by hand, so the refreshed API data must not undo them.
+            fresh.copy(
+                builtInTools = old.builtInTools,
+                headers = old.headers,
+                customBody = old.customBody,
+                supportsVision = old.supportsVision,
+                supportsFunctionCalling = old.supportsFunctionCalling,
+                supportsImageGen = old.supportsImageGen,
+                supportsVideoGen = old.supportsVideoGen,
+                supportsAudioGen = old.supportsAudioGen,
+                outputsText = old.outputsText,
+                supportsAudioInput = old.supportsAudioInput,
+                supportsVideoInput = old.supportsVideoInput,
+                supportsReasoning = old.supportsReasoning,
+                useResponseApi = old.useResponseApi,
+                includeHistoryReasoning = old.includeHistoryReasoning,
+                enabled = old.enabled,
+                capabilityOverridden = true
             )
         } else {
             // Capability flags come from the fresh fetch; only request customization is retained.
-            fresh.copy(builtInTools = old.builtInTools, headers = old.headers, customBody = old.customBody)
+            fresh.copy(
+                builtInTools = old.builtInTools,
+                headers = old.headers,
+                customBody = old.customBody,
+                enabled = old.enabled,
+                supportsReasoning = old.supportsReasoning,
+                useResponseApi = old.useResponseApi,
+                includeHistoryReasoning = old.includeHistoryReasoning
+            )
         }
     }
     val customOnly = current.filter { it.isCustom && fetched.none { fresh -> fresh.id == it.id } }
@@ -883,7 +966,7 @@ private fun AddModelSheet(
                     onClick = { submitModel() },
                     enabled = modelId.isNotBlank() && bodyValid,
                     shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AriAccent, contentColor = Color.White),
+                    colors = ButtonDefaults.buttonColors(containerColor = AriAccent, contentColor = AriOnAccent),
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) { Text(tx("Add"), fontWeight = FontWeight.SemiBold) }
             }
@@ -1041,7 +1124,7 @@ private fun ProviderEditHeader(
                 checked = enabled,
                 onCheckedChange = onToggle,
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
+                    checkedThumbColor = AriOnAccent,
                     checkedTrackColor = AriMuted,
                     checkedBorderColor = AriMuted,
                     uncheckedThumbColor = AriMuted,

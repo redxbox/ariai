@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.ui.platform.testTag
 import com.ariai.app.data.models.ReasoningLevel
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -71,6 +72,9 @@ fun PreferencesScreen(
     onFontSizeChange: (Int) -> Unit,
     streamResponse: Boolean,
     onStreamResponseChange: (Boolean) -> Unit,
+    crashReports: Boolean = false,
+    onCrashReportsChange: (Boolean) -> Unit = {},
+    onSendTestReport: () -> Unit = {},
     biometricLockEnabled: Boolean,
     onBiometricLockChange: (Boolean) -> Unit,
     currentLanguage: String,
@@ -116,15 +120,6 @@ fun PreferencesScreen(
                             FilterChip(selected = theme == key, onClick = { onThemeChange(key) }, label = { Text(label) }, colors = menuChipColors, modifier = Modifier.weight(1f))
                         }
                     }
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                        HorizontalDivider(color = AriLine.copy(alpha = 0.65f))
-                        SwitchRow(
-                            title = tx("Dynamic colors"),
-                            subtitle = tx("Use colors from your wallpaper while keeping AriAI's paper surfaces."),
-                            checked = dynamicColor,
-                            onChange = onDynamicColorChange
-                        )
-                    }
                 }
             }
 
@@ -162,6 +157,27 @@ fun PreferencesScreen(
                             fontSize = 12.sp,
                             color = Ink.copy(alpha = 0.55f)
                         )
+                    }
+                }
+            }
+
+            item { SectionTitle(tx("Diagnostics")) }
+            item {
+                SettingCard {
+                    SwitchRow(
+                        title = tx("Send crash reports"),
+                        subtitle = tx("Off by default. Sends crash details only, to help fix bugs. Chats and files are not sent on purpose."),
+                        checked = crashReports,
+                        onChange = onCrashReportsChange
+                    )
+                    if (crashReports) {
+                        HorizontalDivider(color = AriLine.copy(alpha = 0.65f))
+                        OutlinedButton(
+                            onClick = onSendTestReport,
+                            modifier = Modifier.fillMaxWidth().testTag("send-test-crash-report")
+                        ) {
+                            Text(tx("Send test report"))
+                        }
                     }
                 }
             }

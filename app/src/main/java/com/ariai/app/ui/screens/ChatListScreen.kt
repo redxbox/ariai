@@ -60,7 +60,7 @@ fun ChatListScreen(
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.size(56.dp)
                     ) {
-                        Icon(Icons.Default.Edit, contentDescription = tx("New chat"), tint = Color.White)
+                        Icon(Icons.Default.Edit, contentDescription = tx("New chat"), tint = AriOnAccent)
                     }
                 }
             }
@@ -75,7 +75,7 @@ fun ChatListScreen(
                             Text(tx("No conversations yet"), fontWeight = FontWeight.SemiBold, fontSize = 18.sp, color = AriInk)
                             Text(tx("Start a new chat to begin"), color = AriInk.copy(alpha = 0.5f), fontSize = 14.sp)
                         }
-                        Button(onClick = onNewChat, shape = RoundedCornerShape(20.dp), colors = ButtonDefaults.buttonColors(containerColor = AriAccent, contentColor = Color.White), modifier = Modifier.padding(top = 8.dp)) {
+                        Button(onClick = onNewChat, shape = RoundedCornerShape(20.dp), colors = ButtonDefaults.buttonColors(containerColor = AriAccent, contentColor = AriOnAccent), modifier = Modifier.padding(top = 8.dp)) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(tx("New Chat"))

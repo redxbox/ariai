@@ -21,7 +21,14 @@ private data class StoredModel(
     val customBody: String? = null,
     val supportsVideoGen: Boolean = false,
     val outputsText: Boolean = true,
-    val supportsAudioGen: Boolean = false
+    val supportsAudioGen: Boolean = false,
+    val supportsAudioInput: Boolean = false,
+    val supportsVideoInput: Boolean = false,
+    val capabilityOverridden: Boolean = false,
+    val enabled: Boolean = true,
+    val supportsReasoning: Boolean = true,
+    val useResponseApi: Boolean = false,
+    val includeHistoryReasoning: Boolean = false
 ) {
     fun toModel(): AIModel? {
         val modelId = id.trim().takeIf(String::isNotBlank) ?: return null
@@ -40,7 +47,14 @@ private data class StoredModel(
             customBody = customBody?.take(MAX_MODEL_CUSTOM_BODY_LENGTH),
             supportsVideoGen = supportsVideoGen,
             outputsText = outputsText,
-            supportsAudioGen = supportsAudioGen
+            supportsAudioGen = supportsAudioGen,
+            supportsAudioInput = supportsAudioInput,
+            supportsVideoInput = supportsVideoInput,
+            capabilityOverridden = capabilityOverridden,
+            enabled = enabled,
+            supportsReasoning = supportsReasoning,
+            useResponseApi = useResponseApi,
+            includeHistoryReasoning = includeHistoryReasoning
         )
     }
 
@@ -60,7 +74,14 @@ private data class StoredModel(
             customBody = model.customBody?.take(MAX_MODEL_CUSTOM_BODY_LENGTH),
             supportsVideoGen = model.supportsVideoGen,
             outputsText = model.outputsText,
-            supportsAudioGen = model.supportsAudioGen
+            supportsAudioGen = model.supportsAudioGen,
+            supportsAudioInput = model.supportsAudioInput,
+            supportsVideoInput = model.supportsVideoInput,
+            capabilityOverridden = model.capabilityOverridden,
+            enabled = model.enabled,
+            supportsReasoning = model.supportsReasoning,
+            useResponseApi = model.useResponseApi,
+            includeHistoryReasoning = model.includeHistoryReasoning
         )
     }
 }
@@ -142,7 +163,8 @@ fun providerFromJson(text: String): Provider? {
                 .associate { (key, value) -> key.take(MAX_PROVIDER_HEADER_NAME_LENGTH) to value.take(MAX_PROVIDER_HEADER_VALUE_LENGTH) },
             customBody = payload.customBody?.take(MAX_PROVIDER_CUSTOM_BODY_LENGTH)
         )
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        com.ariai.app.util.AppLog.warn(e, "ModelJson.kt")
         null
     }
 }

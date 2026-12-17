@@ -24,20 +24,29 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.ariai.app.data.remote.ConnectionResult
+import com.ariai.app.data.remote.ProbeStep
 import com.ariai.app.ui.theme.*
 import com.ariai.app.util.tx
 
+/** Busy and validity flags that decide which provider action buttons are enabled. */
+internal data class ProviderActionState(
+    val fetching: Boolean,
+    val checkingConnection: Boolean,
+    val canSave: Boolean
+)
+
 @Composable
 internal fun ProviderActionBar(
-    fetching: Boolean,
-    checkingConnection: Boolean,
-    canSave: Boolean,
+    state: ProviderActionState,
     onSave: () -> Unit,
     onCheckConnection: () -> Unit
 ) {
+    val fetching = state.fetching
+    val checkingConnection = state.checkingConnection
+    val canSave = state.canSave
     val saveEnabled = canSave && !fetching
     val testEnabled = !checkingConnection && !fetching
-    val graphite = Color(0xFF464850)
+    val graphite = Color(0xFF3F4549)
     val brandAccent = MaterialTheme.colorScheme.primary
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
 
@@ -68,7 +77,7 @@ internal fun ProviderActionBar(
                 shape = RoundedCornerShape(22.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = graphite,
-                    contentColor = Color.White,
+                    contentColor = AriOnAccent,
                     disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                     disabledContentColor = muted
                 ),
@@ -128,14 +137,22 @@ internal fun ProviderActionBar(
     }
 }
 
+/** Text and progress shown in the provider connection dialog. */
+internal data class ConnectionDialogState(
+    val providerName: String,
+    val checking: Boolean,
+    val result: ConnectionResult?
+)
+
 @Composable
 internal fun ProviderConnectionDialog(
-    providerName: String,
-    checking: Boolean,
-    result: ConnectionResult?,
+    state: ConnectionDialogState,
     onRetry: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val providerName = state.providerName
+    val checking = state.checking
+    val result = state.result
     val dialogShape = paperPopupShape(29.dp)
     Dialog(
         onDismissRequest = onDismiss,
@@ -179,7 +196,7 @@ internal fun ProviderConnectionDialog(
                 // One fixed-height status slot and a single crossfade prevent the dialog from
                 // changing height twice (the old visibility + size animations caused clipping/jitter).
                 Box(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 104.dp, max = 120.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 104.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Crossfade(
@@ -204,7 +221,7 @@ internal fun ProviderConnectionDialog(
                             }
                             current is ConnectionResult.Ok -> Surface(
                                 shape = RoundedCornerShape(18.dp),
-                                color = AriAccentGreenSoft,
+                                color = AriAccentSoft,
                                 modifier = Modifier.fillMaxWidth().testTag("provider-connection-result")
                             ) {
                                 Row(
@@ -212,17 +229,18 @@ internal fun ProviderConnectionDialog(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(11.dp)
                                 ) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = AriAccentGreen, modifier = Modifier.size(23.dp))
-                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = AriAccent, modifier = Modifier.size(23.dp))
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(
                                             "${tx("Connected")} · ${current.models} ${tx("models")}",
-                                            color = AriAccentGreen,
+                                            color = AriAccent,
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 14.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text("${current.durationMs} ms", color = AriMuted, fontSize = 12.sp)
+                                        current.probes.forEach { probe -> ProbeRow(probe) }
                                     }
                                 }
                             }
@@ -267,5 +285,36 @@ internal fun ProviderConnectionDialog(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ProbeRow(step: ProbeStep) {
+    Row(
+        modifier = Modifier.fillMaxWidth().testTag("provider-probe-row"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            if (step.ok) Icons.Default.Check else Icons.Default.Close,
+            contentDescription = null,
+            tint = if (step.ok) AriAccent else AriError,
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            step.label,
+            color = AriInk,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+        Text(
+            step.detail,
+            color = AriMuted,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
     }
 }

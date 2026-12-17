@@ -36,282 +36,8 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
-/**
- * Name-based video detection. Used together with API metadata, because many providers
- * (OpenAI, Gemini, relays) do not say which modalities a model produces.
- */
-private const val MAX_IMAGE_EDIT_FILE_BYTES = 20L * 1024L * 1024L
-
-private val videoModelName = Regex(
-    "sora|veo|video|\\bwan[-.]?\\d|kling|seedance|hailuo|runway|luma|ray-?2|pika|\\bltx|cogvideo|hunyuan.?video|mochi|vidu|i2v|t2v",
-    RegexOption.IGNORE_CASE
-)
-
-fun looksLikeVideoModel(id: String): Boolean = videoModelName.containsMatchIn(id)
-
-private val audioModelName = Regex("tts|speech|music|lyria|stable-audio|sound-effect|text-to-sound|elevenlabs", RegexOption.IGNORE_CASE)
-
-fun looksLikeAudioModel(id: String): Boolean = audioModelName.containsMatchIn(id)
-
-/**
- * Some relays only accept requests from known clients. AgentRouter rejects the default OkHttp
- * User-Agent with 401 even when the key is valid. The MIA Router model-catalog probe succeeds
- * with AriAI's explicit identity, so keep in-app requests consistent with that probe. Other hosts
- * retain OkHttp's default identity.
- */
-internal fun applyProviderClientIdentity(request: Request): Request {
-    val host = request.url.host
-    return when {
-        host == "agentrouter.org" || host.endsWith(".agentrouter.org") ->
-            request.newBuilder().header("User-Agent", "opencode/1.18.31 (android; okhttp)").build()
-        host == "miarouter.online" || host.endsWith(".miarouter.online") -> {
-            val builder = request.newBuilder().header("User-Agent", "AriAI-Android")
-            if (request.method == "GET" && request.header("Accept") == null) {
-                builder.header("Accept", "application/json")
-            }
-            builder.build()
-        }
-        else -> request
-    }
-}
-
-private val clientIdentityInterceptor = Interceptor { chain ->
-    chain.proceed(applyProviderClientIdentity(chain.request()))
-}
-
-internal fun parseTokenUsage(json: JSONObject, providerType: ProviderType): TokenUsage? {
-    val usage = when (providerType) {
-        ProviderType.GEMINI -> json.optJSONObject("usageMetadata")
-            ?: json.optJSONObject("usage_metadata")
-            ?: json.optJSONObject("usage")
-        ProviderType.ANTHROPIC -> json.optJSONObject("usage")
-            ?: json.optJSONObject("message")?.optJSONObject("usage")
-        else -> json.optJSONObject("usage")
-            ?: json.optJSONObject("usage_metadata")
-    } ?: return null
-
-    fun read(keys: List<String>): Int = keys.firstNotNullOfOrNull { key ->
-        if (usage.has(key)) usage.optInt(key, 0).coerceAtLeast(0) else null
-    } ?: 0
-
-    val promptKeys = when (providerType) {
-        ProviderType.GEMINI -> listOf("promptTokenCount", "prompt_token_count", "prompt_tokens", "input_tokens")
-        ProviderType.ANTHROPIC -> listOf("input_tokens", "prompt_tokens")
-        else -> listOf("prompt_tokens", "input_tokens")
-    }
-    val completionKeys = when (providerType) {
-        ProviderType.GEMINI -> listOf("candidatesTokenCount", "candidates_token_count", "completion_tokens", "output_tokens")
-        ProviderType.ANTHROPIC -> listOf("output_tokens", "completion_tokens")
-        else -> listOf("completion_tokens", "output_tokens")
-    }
-    val totalKeys = if (providerType == ProviderType.GEMINI) {
-        listOf("totalTokenCount", "total_token_count", "total_tokens")
-    } else listOf("total_tokens")
-
-    val prompt = read(promptKeys)
-    val completion = read(completionKeys)
-    val reportedTotal = read(totalKeys)
-    if (prompt == 0 && completion == 0 && reportedTotal == 0) return null
-    val total = reportedTotal.takeIf { it > 0 } ?: (prompt.toLong() + completion).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-    return TokenUsage(prompt, completion, total)
-}
-
-internal fun mergeTokenUsage(current: TokenUsage?, update: TokenUsage): TokenUsage {
-    val prompt = update.promptTokens.takeIf { it > 0 } ?: current?.promptTokens ?: 0
-    val completion = update.completionTokens.takeIf { it > 0 } ?: current?.completionTokens ?: 0
-    val sum = (prompt.toLong() + completion).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-    val total = when {
-        update.totalTokens > 0 && update.promptTokens > 0 && update.completionTokens > 0 -> update.totalTokens
-        sum > 0 -> sum
-        update.totalTokens > 0 -> update.totalTokens
-        else -> current?.totalTokens ?: 0
-    }
-    return TokenUsage(prompt, completion, total)
-}
-
-/** Text and structured tool-call events emitted while a tool-enabled completion is in flight. */
-internal sealed interface AgentStepStreamEvent {
-    data class TextDelta(val text: String) : AgentStepStreamEvent
-    data class Completed(val step: AgentStep) : AgentStepStreamEvent
-}
-
-/** Accumulates the three provider streaming dialects used by AriAI. */
-internal class AgentStepStreamAccumulator(private val providerType: ProviderType) {
-    private data class ToolCallBuilder(
-        val id: StringBuilder = StringBuilder(),
-        val name: StringBuilder = StringBuilder(),
-        val arguments: StringBuilder = StringBuilder(),
-        var structuredArguments: JSONObject? = null
-    ) {
-        fun appendArguments(value: Any?) {
-            when (value) {
-                is JSONObject -> {
-                    if (value.length() > 0) {
-                        val merged = structuredArguments ?: JSONObject().also { structuredArguments = it }
-                        value.keys().forEach { key -> merged.put(key, value.opt(key)) }
-                    }
-                }
-                is String -> arguments.append(value)
-            }
-        }
-
-        fun argumentString(): String = when {
-            arguments.isNotEmpty() -> arguments.toString()
-            structuredArguments != null -> structuredArguments.toString()
-            else -> "{}"
-        }
-
-        fun toToolCall(): ToolCall? {
-            val callName = name.toString().takeIf { it.isNotBlank() } ?: return null
-            return ToolCall(
-                id = id.toString().ifBlank { java.util.UUID.randomUUID().toString() },
-                name = callName,
-                arguments = argumentString()
-            )
-        }
-    }
-
-    private val toolCalls = linkedMapOf<String, ToolCallBuilder>()
-    private var accumulatedUsage: TokenUsage? = null
-    val usage: TokenUsage? get() = accumulatedUsage
-
-    /** Returns only newly received user-visible text (never tool argument fragments). */
-    fun consume(json: JSONObject, eventType: String? = null): String {
-        parseTokenUsage(json, providerType)?.let { accumulatedUsage = mergeTokenUsage(accumulatedUsage, it) }
-        return when (providerType) {
-            ProviderType.GEMINI -> consumeGemini(json)
-            ProviderType.ANTHROPIC -> consumeAnthropic(json, eventType)
-            else -> consumeOpenAi(json)
-        }
-    }
-
-    fun finish(): AgentStep = AgentStep(
-        text = text.toString(),
-        toolCalls = toolCalls.values.mapNotNull { it.toToolCall() },
-        usage = accumulatedUsage
-    )
-
-    private val text = StringBuilder()
-
-    private fun consumeOpenAi(json: JSONObject): String {
-        val choices = json.optJSONArray("choices") ?: return ""
-        val receivedText = StringBuilder()
-        for (choiceIndex in 0 until choices.length()) {
-            val choice = choices.optJSONObject(choiceIndex) ?: continue
-            val part = choice.optJSONObject("delta") ?: choice.optJSONObject("message") ?: continue
-            val chunk = streamText(part.opt("content"))
-            if (chunk.isNotEmpty()) {
-                text.append(chunk)
-                receivedText.append(chunk)
-            }
-            part.optJSONObject("function_call")?.let { call ->
-                val builder = toolCalls.getOrPut("openai:0") { ToolCallBuilder() }
-                builder.name.append(call.optString("name"))
-                builder.arguments.append(call.optString("arguments"))
-            }
-            val calls = part.optJSONArray("tool_calls") ?: continue
-            for (index in 0 until calls.length()) {
-                val call = calls.optJSONObject(index) ?: continue
-                val callIndex = call.optInt("index", index)
-                val builder = toolCalls.getOrPut("openai:$callIndex") { ToolCallBuilder() }
-                builder.id.append(call.optString("id"))
-                val function = call.optJSONObject("function") ?: continue
-                builder.name.append(function.optString("name"))
-                builder.arguments.append(function.optString("arguments"))
-            }
-        }
-        return receivedText.toString()
-    }
-
-    private fun consumeAnthropic(json: JSONObject, eventType: String?): String {
-        val type = eventType?.takeIf { it.isNotBlank() } ?: json.optString("type")
-        val block = json.optJSONObject("content_block")
-        val delta = json.optJSONObject("delta")
-        when (type) {
-            "content_block_start" -> if (block?.optString("type") == "tool_use") {
-                val index = json.optInt("index", toolCalls.size)
-                val builder = toolCalls.getOrPut("anthropic:$index") { ToolCallBuilder() }
-                builder.id.append(block.optString("id"))
-                builder.name.append(block.optString("name"))
-                builder.appendArguments(block.optJSONObject("input"))
-            }
-            "content_block_delta" -> when (delta?.optString("type")) {
-                "text_delta" -> {
-                    val chunk = delta.optString("text")
-                    text.append(chunk)
-                    return chunk
-                }
-                "input_json_delta" -> {
-                    val index = json.optInt("index", toolCalls.size - 1)
-                    val builder = toolCalls.getOrPut("anthropic:$index") { ToolCallBuilder() }
-                    builder.arguments.append(delta.optString("partial_json"))
-                }
-            }
-            "message_start", "message_delta" -> {
-                val usageJson = json.optJSONObject("message")?.optJSONObject("usage") ?: json.optJSONObject("usage")
-                if (usageJson != null) {
-                    parseTokenUsage(JSONObject().put("usage", usageJson), providerType)?.let {
-                        accumulatedUsage = mergeTokenUsage(accumulatedUsage, it)
-                    }
-                }
-            }
-        }
-        return ""
-    }
-
-    private fun consumeGemini(json: JSONObject): String {
-        val candidates = json.optJSONArray("candidates") ?: return ""
-        val receivedText = StringBuilder()
-        for (candidateIndex in 0 until candidates.length()) {
-            val candidate = candidates.optJSONObject(candidateIndex) ?: continue
-            val parts = candidate.optJSONObject("content")?.optJSONArray("parts") ?: continue
-            for (partIndex in 0 until parts.length()) {
-                val part = parts.optJSONObject(partIndex) ?: continue
-                val chunk = if (part.optBoolean("thought", false)) "" else part.optString("text")
-                if (chunk.isNotEmpty()) {
-                    text.append(chunk)
-                    receivedText.append(chunk)
-                }
-                val function = part.optJSONObject("functionCall") ?: part.optJSONObject("function_call") ?: continue
-                val name = function.optString("name")
-                val id = function.optString("id")
-                val key = "gemini:$candidateIndex:$partIndex"
-                val builder = toolCalls.getOrPut(key) { ToolCallBuilder() }
-                if (name.isNotBlank() && builder.name.isEmpty()) builder.name.append(name)
-                if (id.isNotBlank() && builder.id.isEmpty()) builder.id.append(id)
-                val arguments = function.opt("args") ?: function.opt("arguments")
-                when (arguments) {
-                    is JSONObject -> builder.appendArguments(arguments)
-                    is String -> builder.arguments.append(arguments)
-                }
-            }
-        }
-        return receivedText.toString()
-    }
-
-    private fun streamText(value: Any?): String = when (value) {
-        is String -> value
-        is JSONArray -> buildString {
-            for (index in 0 until value.length()) {
-                val item = value.optJSONObject(index) ?: continue
-                if (item.optString("type") == "text") append(item.optString("text"))
-            }
-        }
-        is JSONObject -> value.optString("text")
-        else -> ""
-    }
-}
-
-internal class StreamingNotSupportedException(message: String, cause: Throwable? = null) : IOException(message, cause)
-
-internal fun decodeGeneratedImageBase64(encoded: String, maxBytes: Int = HttpBodyLimits.IMAGE_BYTES): ByteArray {
-    require(maxBytes in 1..HttpBodyLimits.IMAGE_BYTES) { "Requested image limit is out of range" }
-    val maxEncodedChars = ((maxBytes.toLong() + 2L) / 3L) * 4L
-    if (encoded.length.toLong() > maxEncodedChars) throw IOException("Image exceeds the ${maxBytes / 1024} KB limit")
-    val decoded = java.util.Base64.getMimeDecoder().decode(encoded)
-    if (decoded.size > maxBytes) throw IOException("Image exceeds the ${maxBytes / 1024} KB limit")
-    return decoded
-}
+private val RESPONSES_TOOLS_UNSUPPORTED =
+    "Response API mode cannot run custom tools yet. Turn it off for this model in its settings."
 
 class AIClient(
     private val oauthSessionManager: OAuthSessionManager? = null
@@ -346,7 +72,7 @@ class AIClient(
         val key = when (provider.authType) {
             ProviderAuthType.API_KEY -> provider.apiKey.trim()
             ProviderAuthType.OAUTH2 -> (oauthSessionManager
-                ?: throw IOException(tx("OAuth is unavailable. Restart AriAI and try again.")))
+                ?: throw IOException(tx("OAuth is unavailable. Restart AriAi and try again.")))
                 .providerAccessToken(provider)
         }
         if (provider.authType == ProviderAuthType.OAUTH2) {
@@ -381,6 +107,9 @@ class AIClient(
         allowUrlContext: Boolean = true,
         onUsage: (TokenUsage) -> Unit = {}
     ): Flow<String> {
+        if (isResponsesMode(provider, modelId)) {
+            return responsesTextFlow(provider, messages, modelId, systemPrompt, temperature, topP, reasoning, stream)
+        }
         val reportedUsage = AtomicReference<TokenUsage?>(null)
         val reportUsage: (JSONObject) -> Unit = { json ->
             parseTokenUsage(json, provider.type)?.let { update ->
@@ -392,9 +121,10 @@ class AIClient(
         return if (stream) callbackFlow {
             val producer = this
             val url = buildChatUrl(provider, modelId)
+            val preparedMessages = prepareMessagesForModel(provider, modelId, messages)
             val body = buildRequestBody(
                 provider = provider,
-                messages = messages,
+                messages = preparedMessages,
                 modelId = modelId,
                 systemPrompt = systemPrompt,
                 temperature = temperature,
@@ -440,7 +170,7 @@ class AIClient(
                             }
                             reportUsage(json)
                             if (hasUnexecutedToolCalls(json, provider.type)) {
-                                producer.close(IOException("The provider requested a tool call that AriAI cannot execute yet. Disable custom tools or use built-in search."))
+                                producer.close(IOException("The provider requested a tool call that AriAi cannot execute yet. Disable custom tools or use built-in search."))
                                 eventSource.cancel()
                                 return
                             }
@@ -501,11 +231,12 @@ class AIClient(
         allowUrlContext: Boolean,
         reportUsage: (JSONObject) -> Unit
     ): String {
+        val preparedMessages = prepareMessagesForModel(provider, modelId, messages)
         val request = Request.Builder()
             .url(buildChatUrl(provider, modelId, forceNonStream = true))
             .post(buildRequestBody(
                 provider = provider,
-                messages = messages,
+                messages = preparedMessages,
                 modelId = modelId,
                 systemPrompt = systemPrompt,
                 temperature = temperature,
@@ -544,7 +275,7 @@ class AIClient(
                                 throw IOException(error)
                             }
                             if (hasUnexecutedToolCalls(json, provider.type)) {
-                                throw IOException("The provider requested a tool call that AriAI cannot execute yet. Disable custom tools or use built-in search.")
+                                throw IOException("The provider requested a tool call that AriAi cannot execute yet. Disable custom tools or use built-in search.")
                             }
                             val text = when (provider.type) {
                                 ProviderType.GEMINI -> parseGeminiResponse(json)
@@ -575,11 +306,17 @@ class AIClient(
         nativeSearch: Boolean = false,
         allowUrlContext: Boolean = true
     ): AgentStep {
+        if (isResponsesMode(provider, modelId)) {
+            if (tools.isNotEmpty()) throw IOException(RESPONSES_TOOLS_UNSUPPORTED)
+            val text = responsesNonStreaming(provider, messages, modelId, systemPrompt, temperature, topP, reasoning)
+            return AgentStep(text = text, toolCalls = emptyList())
+        }
+        val preparedMessages = prepareMessagesForModel(provider, modelId, messages)
         val request = Request.Builder()
             .url(buildChatUrl(provider, modelId, forceNonStream = true))
             .post(buildRequestBody(
                 provider = provider,
-                messages = messages,
+                messages = preparedMessages,
                 modelId = modelId,
                 systemPrompt = systemPrompt,
                 temperature = temperature,
@@ -647,6 +384,18 @@ class AIClient(
         allowUrlContext: Boolean = true,
         onUsage: (TokenUsage) -> Unit = {}
     ): Flow<AgentStepStreamEvent> {
+        if (isResponsesMode(provider, modelId)) {
+            if (tools.isNotEmpty()) return flow<AgentStepStreamEvent> { throw IOException(RESPONSES_TOOLS_UNSUPPORTED) }
+            return flow<AgentStepStreamEvent> {
+                val text = StringBuilder()
+                responsesTextFlow(provider, messages, modelId, systemPrompt, temperature, topP, reasoning, stream)
+                    .collect { delta ->
+                        text.append(delta)
+                        emit(AgentStepStreamEvent.TextDelta(delta))
+                    }
+                emit(AgentStepStreamEvent.Completed(AgentStep(text.toString(), emptyList())))
+            }
+        }
         if (!stream) return flow {
             val step = chatCompletionStep(
                 provider, messages, modelId, systemPrompt, tools, temperature, topP,
@@ -661,11 +410,12 @@ class AIClient(
             val accumulator = AgentStepStreamAccumulator(provider.type)
             val finished = java.util.concurrent.atomic.AtomicBoolean(false)
             val lastReportedUsage = AtomicReference<TokenUsage?>(null)
+            val preparedMessages = prepareMessagesForModel(provider, modelId, messages)
             val request = Request.Builder()
                 .url(buildChatUrl(provider, modelId))
                 .post(buildRequestBody(
                     provider = provider,
-                    messages = messages,
+                    messages = preparedMessages,
                     modelId = modelId,
                     systemPrompt = systemPrompt,
                     temperature = temperature,
@@ -1006,11 +756,15 @@ class AIClient(
                     if (looksLikeAudioModel(name)) continue
                     // Image models are the ones that offer the "predict" method (Imagen), not by name.
                     val methods = m.optJSONArray("supportedGenerationMethods")
-                    val imageGen = (0 until (methods?.length() ?: 0)).any { methods?.optString(it) == "predict" }
-                    if (looksLikeVideoModel(name)) {
+                    val methodNames = (0 until (methods?.length() ?: 0)).mapNotNull { methods?.optString(it) }.toSet()
+                    // Method names come from the API: generateContent = chat/multimodal text, predict = Imagen,
+                    // predictLongRunning = Veo. Name heuristics are only a fallback when the API omits them.
+                    val imageGen = "predict" in methodNames
+                    val videoGen = "predictLongRunning" in methodNames || (methodNames.isEmpty() && looksLikeVideoModel(name))
+                    val chatModel = "generateContent" in methodNames && !looksLikeAudioModel(name)
+                    if (videoGen) {
                         models.add(AIModel(name, name, provider.id, false, false, false, 0, supportsVideoGen = true, outputsText = false))
-                    } else if (name.contains("gemini") || imageGen) {
-                        val chatModel = name.contains("gemini")
+                    } else if (chatModel || imageGen) {
                         models.add(
                             AIModel(
                                 id = name,
@@ -1020,7 +774,9 @@ class AIClient(
                                 supportsFunctionCalling = chatModel,
                                 supportsImageGen = imageGen,
                                 contextWindow = if (chatModel) 1000000 else 8192,
-                                outputsText = chatModel
+                                outputsText = chatModel,
+                                supportsAudioInput = chatModel,
+                                supportsVideoInput = chatModel
                             )
                         )
                     }
@@ -1033,20 +789,26 @@ class AIClient(
                     val arch = m.optJSONObject("architecture")
                     val inputs = modalityList(arch?.optJSONArray("input_modalities"))
                     val outputs = modalityList(arch?.optJSONArray("output_modalities") ?: m.optJSONArray("output_modalities"))
-                    val videoOut = "video" in outputs || looksLikeVideoModel(id)
-                    val audioOut = ("audio" in outputs || looksLikeAudioModel(id)) && "text" !in outputs
+                    // Capabilities come from the model's own modality lists. Only when the endpoint
+                    // publishes no modality data (plain OpenAI-style /models) do name guesses apply.
+                    val hasMetadata = inputs.isNotEmpty() || outputs.isNotEmpty()
+                    val videoOut = "video" in outputs || (!hasMetadata && looksLikeVideoModel(id))
+                    val audioOut = ("audio" in outputs || (!hasMetadata && looksLikeAudioModel(id))) && "text" !in outputs
+                    val visionIn = if (inputs.isNotEmpty()) "image" in inputs else id.contains("vision") || id.contains("4o")
                     models.add(
                         AIModel(
                             id = id,
                             displayName = id,
                             providerId = provider.id,
-                            supportsVision = if (inputs.isEmpty()) id.contains("vision") || id.contains("4o") else "image" in inputs,
+                            supportsVision = visionIn,
                             supportsFunctionCalling = true,
                             supportsImageGen = "image" in outputs,
                             contextWindow = 128000,
                             supportsVideoGen = videoOut,
                             supportsAudioGen = audioOut,
-                            outputsText = (outputs.isEmpty() || "text" in outputs) && !videoOut && !audioOut
+                            outputsText = (outputs.isEmpty() || "text" in outputs) && !videoOut && !audioOut,
+                            supportsAudioInput = "audio" in inputs,
+                            supportsVideoInput = "video" in inputs
                         )
                     )
                 }
@@ -1104,7 +866,8 @@ class AIClient(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            com.ariai.app.util.AppLog.warn(e, "AIClient.kt")
             emptyList()
         }
     }
@@ -1128,7 +891,8 @@ class AIClient(
 
         return when (provider.type) {
             ProviderType.GEMINI -> {
-                val model = if (modelId.isNotBlank() && !modelId.contains("/")) modelId else "gemini-1.5-flash"
+                val model = modelId.takeIf { it.isNotBlank() && !it.contains("/") }
+                    ?: throw IllegalStateException("No Gemini model is selected")
                 if (forceNonStream) {
                     "$base/models/$model:generateContent"
                 } else {
@@ -1137,30 +901,448 @@ class AIClient(
             }
             ProviderType.ANTHROPIC -> "${base.removeSuffix("/v1")}/v1/messages"
             else -> {
-                "$base/chat/completions"
+                if (isResponsesMode(provider, modelId)) "$base/responses" else "$base/chat/completions"
             }
         }
     }
 
-    /** Message text with extracted text-file contents appended. */
-    private fun ChatMessage.promptText(gemini: Boolean = false): String {
-        val files = attachments.mapNotNull { a -> a.textContent?.let { "\n\n[File: ${a.name}]\n$it" } }
-        // Only Gemini receives video bytes here; other models get a note so they do not guess.
-        val imageNotes = attachments
-            .filter { it.type == AttachmentType.IMAGE && it.base64Data.isNullOrBlank() }
-            .map { "\n\n[Image attached: ${it.name}, but its local file data is unavailable.]" }
-        val videoNotes = attachments
-            .filter { it.type == AttachmentType.VIDEO && (!gemini || it.base64Data.isNullOrBlank()) }
-            .map { "\n\n[Video attached: ${it.name}. This model cannot watch videos.]" }
-        return content + files.joinToString("") + imageNotes.joinToString("") + videoNotes.joinToString("")
+    private fun responsesTextFlow(
+        provider: Provider,
+        messages: List<ChatMessage>,
+        modelId: String,
+        systemPrompt: String?,
+        temperature: Float,
+        topP: Float,
+        reasoning: ReasoningLevel,
+        stream: Boolean
+    ): Flow<String> {
+        if (!stream) {
+            return flow { emit(responsesNonStreaming(provider, messages, modelId, systemPrompt, temperature, topP, reasoning)) }
+        }
+        return callbackFlow {
+            val body = buildResponsesBody(provider, messages, ResponsesRequestOptions(modelId, systemPrompt, temperature, topP, reasoning, stream = true))
+            val request = Request.Builder()
+                .url(buildChatUrl(provider, modelId))
+                .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .header("Content-Type", "application/json")
+                .header("Accept", "text/event-stream, application/json")
+                .addProviderHeaders(provider, modelId)
+                .build()
+            val eventSource = EventSources.createFactory(client).newEventSource(
+                request,
+                object : EventSourceListener() {
+                    override fun onOpen(eventSource: EventSource, response: Response) {
+                        if (!response.isSuccessful) {
+                            close(IOException("API Error ${response.code}: ${response.message}"))
+                            eventSource.cancel()
+                        }
+                    }
+
+                    override fun onEvent(eventSource: EventSource, id: String?, type: String?, data: String) {
+                        if (data.trim() == "[DONE]") {
+                            close()
+                            eventSource.cancel()
+                            return
+                        }
+                        try {
+                            val json = JSONObject(data)
+                            if (json.optString("type") == "error" || json.has("error")) {
+                                val error = json.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
+                                    ?: "Provider returned an error"
+                                close(IOException(error))
+                                eventSource.cancel()
+                                return
+                            }
+                            when (json.optString("type")) {
+                                "response.output_text.delta" -> {
+                                    val delta = json.optString("delta")
+                                    if (delta.isNotEmpty() && trySend(delta).isFailure) eventSource.cancel()
+                                }
+                                "response.completed", "response.incomplete" -> {
+                                    close()
+                                    eventSource.cancel()
+                                }
+                            }
+                        } catch (e: Exception) {
+                            com.ariai.app.util.AppLog.warn(e, "Response API event parse")
+                        }
+                    }
+
+                    override fun onClosed(eventSource: EventSource) {
+                        close()
+                    }
+
+                    override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
+                        val responseError = runCatching {
+                            response?.body?.readUtf8AtMost(HttpBodyLimits.ERROR_BYTES)?.take(500).orEmpty()
+                        }.getOrDefault("")
+                        val message = when {
+                            response != null && !response.isSuccessful -> "API Error ${response.code}: ${responseError.ifBlank { response.message }}"
+                            responseError.isNotBlank() -> responseError
+                            else -> t?.message ?: "Streaming request failed"
+                        }
+                        response?.close()
+                        eventSource.cancel()
+                        close(IOException(message, t))
+                    }
+                }
+            )
+            awaitClose { eventSource.cancel() }
+        }
     }
 
-    private fun ChatMessage.videoParts(): List<Attachment> =
-        attachments.filter { it.type == AttachmentType.VIDEO && !it.base64Data.isNullOrBlank() }
+    private suspend fun responsesNonStreaming(
+        provider: Provider,
+        messages: List<ChatMessage>,
+        modelId: String,
+        systemPrompt: String?,
+        temperature: Float,
+        topP: Float,
+        reasoning: ReasoningLevel
+    ): String {
+        val body = buildResponsesBody(provider, messages, ResponsesRequestOptions(modelId, systemPrompt, temperature, topP, reasoning, stream = false))
+        val request = Request.Builder()
+            .url(buildChatUrl(provider, modelId))
+            .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .header("Content-Type", "application/json")
+            .addProviderHeaders(provider, modelId)
+            .build()
+        return withContext(Dispatchers.IO) {
+            client.newCall(request).execute().use { received ->
+                val raw = received.body?.readUtf8AtMost(HttpBodyLimits.JSON_BYTES).orEmpty()
+                if (!received.isSuccessful) {
+                    throw IOException("API Error ${received.code}: ${raw.ifBlank { received.message }.take(500)}")
+                }
+                if (raw.isBlank()) throw IOException("Empty response from API")
+                val json = JSONObject(raw)
+                val error = json.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
+                if (error != null) throw IOException(error)
+                parseResponsesText(json).ifBlank { throw IOException("The provider returned no text response") }
+            }
+        }
+    }
 
-    /** Images that carry base64 data and can be sent to vision models. */
-    private fun ChatMessage.imageParts(): List<Attachment> =
-        attachments.filter { it.type == AttachmentType.IMAGE && !it.base64Data.isNullOrBlank() }
+    // Provider-specific request bodies, split out of buildRequestBody.
+    private fun geminiRequestJson(
+        provider: Provider,
+        messages: List<ChatMessage>,
+        modelId: String,
+        systemPrompt: String?,
+        temperature: Float,
+        topP: Float,
+        searchContext: String?,
+        effectiveReasoning: ReasoningLevel,
+        lastMessage: ChatMessage?,
+        mediaInput: MediaInputSupport,
+        nativeSearch: Boolean,
+        functionTools: List<ChatFunctionTool>,
+        allowUrlContext: Boolean
+    ): JsonObject = run {
+            val contents = messages.mapNotNull { message ->
+                if (message.role == MessageRole.SYSTEM) return@mapNotNull null
+                val parts = buildList {
+                    if (message.role == MessageRole.TOOL) {
+                        val response = buildJsonObject { put("result", message.content) }
+                        add(
+                            GeminiPart(
+                                functionResponse = GeminiFunctionResponse(
+                                    name = message.toolName.orEmpty(),
+                                    response = response,
+                                    id = message.toolCallId?.takeIf { it.isNotBlank() }
+                                )
+                            )
+                        )
+                    } else {
+                        var text = message.promptText(
+                            sendVideo = mediaInput.video,
+                            sendAudio = { mediaInput.audio }
+                        )
+                        if (searchContext != null && message == lastMessage && message.role == MessageRole.USER) {
+                            text = "Web search results:\n$searchContext\n\nUser question: $text\n\nAnswer using the search results when relevant."
+                        }
+                        if (text.isNotBlank()) add(GeminiPart(text = text))
+                        message.imageParts().forEach { image ->
+                            add(GeminiPart(inlineData = GeminiInlineData(image.mimeType, image.base64Data.orEmpty())))
+                        }
+                        if (mediaInput.video) {
+                            message.videoParts().forEach { video ->
+                                add(GeminiPart(inlineData = GeminiInlineData(video.mimeType, video.base64Data.orEmpty())))
+                            }
+                        }
+                        if (mediaInput.audio) {
+                            message.audioParts().forEach { audio ->
+                                add(GeminiPart(inlineData = GeminiInlineData(audio.mimeType, audio.base64Data.orEmpty())))
+                            }
+                        }
+                        message.toolCalls.forEach { call ->
+                            add(
+                                GeminiPart(
+                                    functionCall = GeminiFunctionCall(
+                                        name = call.name,
+                                        args = call.arguments.asJsonObject(),
+                                        id = call.id.takeIf { it.isNotBlank() }
+                                    )
+                                )
+                            )
+                        }
+                    }
+                }
+                if (parts.isEmpty()) null
+                else GeminiContent(
+                    role = if (message.role == MessageRole.USER || message.role == MessageRole.TOOL) "user" else "model",
+                    parts = parts
+                )
+            }
+            val nativeTools = modelTools(provider, modelId)
+                .filterNot { it == "url_context" && !allowUrlContext }
+                .toMutableList()
+            if (nativeSearch && !nativeTools.contains("google_search")) nativeTools.add("google_search")
+            val tools = buildList {
+                nativeTools.forEach { name ->
+                    when (name) {
+                        "google_search" -> add(GeminiTool(googleSearch = buildJsonObject {}))
+                        "url_context" -> add(GeminiTool(urlContext = buildJsonObject {}))
+                    }
+                }
+                if (functionTools.isNotEmpty()) {
+                    add(
+                        GeminiTool(
+                            functionDeclarations = functionTools.map { tool ->
+                                GeminiFunctionDeclaration(
+                                    name = tool.name,
+                                    description = tool.description,
+                                    parameters = tool.parameters.toKotlinJsonObject().toGeminiSchema()
+                                )
+                            }
+                        )
+                    )
+                }
+            }.takeIf { it.isNotEmpty() }
+            GeminiGenerateContentRequest(
+                contents = contents,
+                systemInstruction = systemPrompt?.let {
+                    GeminiSystemInstruction(parts = listOf(GeminiPart(text = it)))
+                },
+                generationConfig = GeminiGenerationConfig(
+                    temperature = temperature.coerceIn(0f, 2f).toDouble(),
+                    topP = topP.coerceIn(0f, 1f).toDouble(),
+                    thinkingConfig = effectiveReasoning.geminiBudget?.takeIf { it > 0 }?.let(::GeminiThinkingConfig)
+                ),
+                tools = tools
+            ).toProviderJsonObject(GeminiGenerateContentRequest.serializer())
+    }
+
+    private fun anthropicRequestJson(
+        messages: List<ChatMessage>,
+        modelId: String,
+        systemPrompt: String?,
+        temperature: Float,
+        topP: Float,
+        searchContext: String?,
+        isStream: Boolean,
+        effectiveReasoning: ReasoningLevel,
+        nativeSearch: Boolean,
+        functionTools: List<ChatFunctionTool>
+    ): JsonObject = run {
+            val budget = effectiveReasoning.budgetTokens
+            val thinking = budget != null && budget > 0
+            val anthropicTools = buildList {
+                if (nativeSearch) add(AnthropicTool(type = "web_search_20250305", name = "web_search"))
+                functionTools.forEach { tool ->
+                    add(
+                        AnthropicTool(
+                            name = tool.name,
+                            description = tool.description,
+                            inputSchema = tool.parameters.toKotlinJsonObject()
+                        )
+                    )
+                }
+            }.takeIf { it.isNotEmpty() }
+            val systemText = listOfNotNull(
+                systemPrompt,
+                searchContext?.let { "You have access to web search results:\n$it\nUse them to answer accurately with citations." }
+            ).joinToString("\n\n").takeIf { it.isNotBlank() }
+            val anthropicMessages = mutableListOf<AnthropicMessage>()
+            var pendingToolResults = mutableListOf<AnthropicContentBlock>()
+            fun flushToolResults() {
+                if (pendingToolResults.isEmpty()) return
+                anthropicMessages.add(AnthropicMessage(role = "user", content = pendingToolResults))
+                pendingToolResults = mutableListOf()
+            }
+            messages.filter { it.role != MessageRole.SYSTEM }.forEach { message ->
+                if (message.role == MessageRole.TOOL) {
+                    pendingToolResults.add(
+                        AnthropicContentBlock(
+                            type = "tool_result",
+                            toolUseId = message.toolCallId.orEmpty(),
+                            content = message.content
+                        )
+                    )
+                    return@forEach
+                }
+                flushToolResults()
+                val content = buildList {
+                    message.imageParts().forEach { image ->
+                        add(
+                            AnthropicContentBlock(
+                                type = "image",
+                                source = AnthropicImageSource(
+                                    type = "base64",
+                                    mediaType = image.mimeType,
+                                    data = image.base64Data.orEmpty()
+                                )
+                            )
+                        )
+                    }
+                    val text = message.promptText()
+                    if (text.isNotBlank()) add(AnthropicContentBlock(type = "text", text = text))
+                    message.toolCalls.forEach { call ->
+                        add(
+                            AnthropicContentBlock(
+                                type = "tool_use",
+                                id = call.id,
+                                name = call.name,
+                                input = call.arguments.asJsonObject()
+                            )
+                        )
+                    }
+                }
+                if (content.isEmpty()) return@forEach
+                anthropicMessages.add(
+                    AnthropicMessage(
+                        role = if (message.role == MessageRole.USER) "user" else "assistant",
+                        content = content
+                    )
+                )
+            }
+            flushToolResults()
+            AnthropicMessagesRequest(
+                model = modelId.ifBlank { "claude-3-5-sonnet-20241022" },
+                maxTokens = if (thinking) budget!! + 4096 else 4096,
+                stream = isStream,
+                tools = anthropicTools,
+                thinking = if (thinking) AnthropicThinking(type = "enabled", budgetTokens = budget!!) else null,
+                temperature = if (thinking) null else temperature.toDouble().coerceIn(0.0, 1.0),
+                topP = if (thinking) null else topP.toDouble().coerceIn(0.0, 1.0),
+                system = systemText,
+                messages = anthropicMessages
+            ).toProviderJsonObject(AnthropicMessagesRequest.serializer())
+    }
+
+    private fun openAiRequestJson(
+        provider: Provider,
+        messages: List<ChatMessage>,
+        modelId: String,
+        systemPrompt: String?,
+        temperature: Float,
+        topP: Float,
+        searchContext: String?,
+        isStream: Boolean,
+        effectiveReasoning: ReasoningLevel,
+        mediaInput: MediaInputSupport,
+        nativeSearch: Boolean,
+        functionTools: List<ChatFunctionTool>
+    ): JsonObject = run {
+            val actualModel = modelId.ifBlank { "gpt-4o-mini" }
+            val openAiMessages = buildList {
+                if (systemPrompt != null && systemPrompt.isNotBlank()) {
+                    add(OpenAiChatMessage(role = "system", content = JsonPrimitive(systemPrompt)))
+                }
+                if (searchContext != null) {
+                    add(
+                        OpenAiChatMessage(
+                            role = "system",
+                            content = JsonPrimitive("You have access to web search results:\n$searchContext\nUse them to answer accurately with citations.")
+                        )
+                    )
+                }
+                messages.forEach { message ->
+                    if (message.role == MessageRole.SYSTEM && systemPrompt != null) return@forEach
+                    if (message.role == MessageRole.TOOL) {
+                        add(
+                            OpenAiChatMessage(
+                                role = "tool",
+                                content = JsonPrimitive(message.content),
+                                toolCallId = message.toolCallId.orEmpty(),
+                                name = message.toolName?.takeIf { it.isNotBlank() }
+                            )
+                        )
+                        return@forEach
+                    }
+                    val audioSendable = { a: Attachment -> mediaInput.audio && openAiAudioFormat(a.mimeType) != null }
+                    val text = message.promptText(sendAudio = audioSendable)
+                    val images = message.imageParts()
+                    val audio = message.audioParts().filter(audioSendable)
+                    if (text.isBlank() && images.isEmpty() && audio.isEmpty() && message.toolCalls.isEmpty()) return@forEach
+                    val content: JsonElement = when {
+                        message.role == MessageRole.USER && (images.isNotEmpty() || audio.isNotEmpty()) -> buildJsonArray {
+                            add(OpenAiTextContentPart(text = text).toProviderJsonElement(OpenAiTextContentPart.serializer()))
+                            images.forEach { image ->
+                                add(
+                                    OpenAiImageContentPart(
+                                        imageUrl = OpenAiImageUrl("data:${image.mimeType};base64,${image.base64Data.orEmpty()}")
+                                    ).toProviderJsonElement(OpenAiImageContentPart.serializer())
+                                )
+                            }
+                            audio.forEach { clip ->
+                                add(
+                                    OpenAiInputAudioPart(
+                                        inputAudio = OpenAiInputAudio(
+                                            data = clip.base64Data.orEmpty(),
+                                            format = openAiAudioFormat(clip.mimeType).orEmpty()
+                                        )
+                                    ).toProviderJsonElement(OpenAiInputAudioPart.serializer())
+                                )
+                            }
+                        }
+                        message.role == MessageRole.ASSISTANT && text.isBlank() && message.toolCalls.isNotEmpty() -> JsonNull
+                        else -> JsonPrimitive(text)
+                    }
+                    val role = when (message.role) {
+                        MessageRole.USER -> "user"
+                        MessageRole.ASSISTANT -> "assistant"
+                        MessageRole.SYSTEM -> "system"
+                        MessageRole.TOOL -> "tool"
+                    }
+                    val calls = message.toolCalls.map { call ->
+                        OpenAiToolCall(
+                            id = call.id,
+                            function = OpenAiToolCallFunction(name = call.name, arguments = call.arguments)
+                        )
+                    }.takeIf { it.isNotEmpty() }
+                    val historyReasoning = if (
+                        message.role == MessageRole.ASSISTANT &&
+                        provider.models.firstOrNull { it.id == modelId }?.includeHistoryReasoning == true
+                    ) message.reasoning?.takeIf { it.isNotBlank() } else null
+                    add(OpenAiChatMessage(role = role, content = content, toolCalls = calls, reasoningContent = historyReasoning))
+                }
+            }
+            val endpointHost = runCatching { java.net.URI(provider.baseUrl).host }.getOrNull()
+            val tools = functionTools.map { tool ->
+                OpenAiTool(
+                    function = OpenAiFunctionDefinition(
+                        name = tool.name,
+                        description = tool.description,
+                        parameters = tool.parameters.toKotlinJsonObject()
+                    )
+                )
+            }.takeIf { it.isNotEmpty() }
+            OpenAiChatRequest(
+                model = actualModel,
+                messages = openAiMessages,
+                temperature = temperature.toDouble().coerceIn(0.0, 2.0),
+                topP = topP.toDouble().coerceIn(0.0, 1.0),
+                stream = isStream,
+                streamOptions = if (isStream && provider.type == ProviderType.OPENAI && endpointHost.equals("api.openai.com", ignoreCase = true)) {
+                    OpenAiStreamOptions(includeUsage = true)
+                } else null,
+                reasoningEffort = effectiveReasoning.effort,
+                plugins = if (nativeSearch && provider.baseUrl.contains("openrouter.ai")) listOf(OpenAiPlugin(id = "web")) else null,
+                tools = tools,
+                toolChoice = if (functionTools.isNotEmpty()) "auto" else null
+            ).toProviderJsonObject(OpenAiChatRequest.serializer())
+    }
+
 
     internal fun buildRequestBody(
         provider: Provider,
@@ -1176,263 +1358,14 @@ class AIClient(
         functionTools: List<ChatFunctionTool> = emptyList(),
         allowUrlContext: Boolean = true
     ): RequestBody {
+        val effectiveReasoning =
+            if (provider.models.firstOrNull { it.id == modelId }?.supportsReasoning == false) ReasoningLevel.OFF else reasoning
         val lastMessage = messages.lastOrNull()
+        val mediaInput = mediaInputFor(provider, modelId)
         val requestJson = when (provider.type) {
-            ProviderType.GEMINI -> {
-                val contents = messages.mapNotNull { message ->
-                    if (message.role == MessageRole.SYSTEM) return@mapNotNull null
-                    val parts = buildList {
-                        if (message.role == MessageRole.TOOL) {
-                            val response = buildJsonObject { put("result", message.content) }
-                            add(
-                                GeminiPart(
-                                    functionResponse = GeminiFunctionResponse(
-                                        name = message.toolName.orEmpty(),
-                                        response = response,
-                                        id = message.toolCallId?.takeIf { it.isNotBlank() }
-                                    )
-                                )
-                            )
-                        } else {
-                            var text = message.promptText(gemini = true)
-                            if (searchContext != null && message == lastMessage && message.role == MessageRole.USER) {
-                                text = "Web search results:\n$searchContext\n\nUser question: $text\n\nAnswer using the search results when relevant."
-                            }
-                            if (text.isNotBlank()) add(GeminiPart(text = text))
-                            message.imageParts().forEach { image ->
-                                add(GeminiPart(inlineData = GeminiInlineData(image.mimeType, image.base64Data.orEmpty())))
-                            }
-                            message.videoParts().forEach { video ->
-                                add(GeminiPart(inlineData = GeminiInlineData(video.mimeType, video.base64Data.orEmpty())))
-                            }
-                            message.toolCalls.forEach { call ->
-                                add(
-                                    GeminiPart(
-                                        functionCall = GeminiFunctionCall(
-                                            name = call.name,
-                                            args = call.arguments.asJsonObject(),
-                                            id = call.id.takeIf { it.isNotBlank() }
-                                        )
-                                    )
-                                )
-                            }
-                        }
-                    }
-                    if (parts.isEmpty()) null
-                    else GeminiContent(
-                        role = if (message.role == MessageRole.USER || message.role == MessageRole.TOOL) "user" else "model",
-                        parts = parts
-                    )
-                }
-                val nativeTools = modelTools(provider, modelId)
-                    .filterNot { it == "url_context" && !allowUrlContext }
-                    .toMutableList()
-                if (nativeSearch && !nativeTools.contains("google_search")) nativeTools.add("google_search")
-                val tools = buildList {
-                    nativeTools.forEach { name ->
-                        when (name) {
-                            "google_search" -> add(GeminiTool(googleSearch = buildJsonObject {}))
-                            "url_context" -> add(GeminiTool(urlContext = buildJsonObject {}))
-                        }
-                    }
-                    if (functionTools.isNotEmpty()) {
-                        add(
-                            GeminiTool(
-                                functionDeclarations = functionTools.map { tool ->
-                                    GeminiFunctionDeclaration(
-                                        name = tool.name,
-                                        description = tool.description,
-                                        parameters = tool.parameters.toKotlinJsonObject().toGeminiSchema()
-                                    )
-                                }
-                            )
-                        )
-                    }
-                }.takeIf { it.isNotEmpty() }
-                GeminiGenerateContentRequest(
-                    contents = contents,
-                    systemInstruction = systemPrompt?.let {
-                        GeminiSystemInstruction(parts = listOf(GeminiPart(text = it)))
-                    },
-                    generationConfig = GeminiGenerationConfig(
-                        temperature = temperature.coerceIn(0f, 2f).toDouble(),
-                        topP = topP.coerceIn(0f, 1f).toDouble(),
-                        thinkingConfig = reasoning.geminiBudget?.takeIf { it > 0 }?.let(::GeminiThinkingConfig)
-                    ),
-                    tools = tools
-                ).toProviderJsonObject(GeminiGenerateContentRequest.serializer())
-            }
-
-            ProviderType.ANTHROPIC -> {
-                val budget = reasoning.budgetTokens
-                val thinking = budget != null && budget > 0
-                val anthropicTools = buildList {
-                    if (nativeSearch) add(AnthropicTool(type = "web_search_20250305", name = "web_search"))
-                    functionTools.forEach { tool ->
-                        add(
-                            AnthropicTool(
-                                name = tool.name,
-                                description = tool.description,
-                                inputSchema = tool.parameters.toKotlinJsonObject()
-                            )
-                        )
-                    }
-                }.takeIf { it.isNotEmpty() }
-                val systemText = listOfNotNull(
-                    systemPrompt,
-                    searchContext?.let { "You have access to web search results:\n$it\nUse them to answer accurately with citations." }
-                ).joinToString("\n\n").takeIf { it.isNotBlank() }
-                val anthropicMessages = mutableListOf<AnthropicMessage>()
-                var pendingToolResults = mutableListOf<AnthropicContentBlock>()
-                fun flushToolResults() {
-                    if (pendingToolResults.isEmpty()) return
-                    anthropicMessages.add(AnthropicMessage(role = "user", content = pendingToolResults))
-                    pendingToolResults = mutableListOf()
-                }
-                messages.filter { it.role != MessageRole.SYSTEM }.forEach { message ->
-                    if (message.role == MessageRole.TOOL) {
-                        pendingToolResults.add(
-                            AnthropicContentBlock(
-                                type = "tool_result",
-                                toolUseId = message.toolCallId.orEmpty(),
-                                content = message.content
-                            )
-                        )
-                        return@forEach
-                    }
-                    flushToolResults()
-                    val content = buildList {
-                        message.imageParts().forEach { image ->
-                            add(
-                                AnthropicContentBlock(
-                                    type = "image",
-                                    source = AnthropicImageSource(
-                                        type = "base64",
-                                        mediaType = image.mimeType,
-                                        data = image.base64Data.orEmpty()
-                                    )
-                                )
-                            )
-                        }
-                        val text = message.promptText()
-                        if (text.isNotBlank()) add(AnthropicContentBlock(type = "text", text = text))
-                        message.toolCalls.forEach { call ->
-                            add(
-                                AnthropicContentBlock(
-                                    type = "tool_use",
-                                    id = call.id,
-                                    name = call.name,
-                                    input = call.arguments.asJsonObject()
-                                )
-                            )
-                        }
-                    }
-                    if (content.isEmpty()) return@forEach
-                    anthropicMessages.add(
-                        AnthropicMessage(
-                            role = if (message.role == MessageRole.USER) "user" else "assistant",
-                            content = content
-                        )
-                    )
-                }
-                flushToolResults()
-                AnthropicMessagesRequest(
-                    model = modelId.ifBlank { "claude-3-5-sonnet-20241022" },
-                    maxTokens = if (thinking) budget!! + 4096 else 4096,
-                    stream = isStream,
-                    tools = anthropicTools,
-                    thinking = if (thinking) AnthropicThinking(type = "enabled", budgetTokens = budget!!) else null,
-                    temperature = if (thinking) null else temperature.toDouble().coerceIn(0.0, 1.0),
-                    topP = if (thinking) null else topP.toDouble().coerceIn(0.0, 1.0),
-                    system = systemText,
-                    messages = anthropicMessages
-                ).toProviderJsonObject(AnthropicMessagesRequest.serializer())
-            }
-
-            else -> {
-                val actualModel = modelId.ifBlank { "gpt-4o-mini" }
-                val openAiMessages = buildList {
-                    if (systemPrompt != null && systemPrompt.isNotBlank()) {
-                        add(OpenAiChatMessage(role = "system", content = JsonPrimitive(systemPrompt)))
-                    }
-                    if (searchContext != null) {
-                        add(
-                            OpenAiChatMessage(
-                                role = "system",
-                                content = JsonPrimitive("You have access to web search results:\n$searchContext\nUse them to answer accurately with citations.")
-                            )
-                        )
-                    }
-                    messages.forEach { message ->
-                        if (message.role == MessageRole.SYSTEM && systemPrompt != null) return@forEach
-                        if (message.role == MessageRole.TOOL) {
-                            add(
-                                OpenAiChatMessage(
-                                    role = "tool",
-                                    content = JsonPrimitive(message.content),
-                                    toolCallId = message.toolCallId.orEmpty(),
-                                    name = message.toolName?.takeIf { it.isNotBlank() }
-                                )
-                            )
-                            return@forEach
-                        }
-                        val text = message.promptText()
-                        val images = message.imageParts()
-                        if (text.isBlank() && images.isEmpty() && message.toolCalls.isEmpty()) return@forEach
-                        val content: JsonElement = when {
-                            message.role == MessageRole.USER && images.isNotEmpty() -> buildJsonArray {
-                                add(OpenAiTextContentPart(text = text).toProviderJsonElement(OpenAiTextContentPart.serializer()))
-                                images.forEach { image ->
-                                    add(
-                                        OpenAiImageContentPart(
-                                            imageUrl = OpenAiImageUrl("data:${image.mimeType};base64,${image.base64Data.orEmpty()}")
-                                        ).toProviderJsonElement(OpenAiImageContentPart.serializer())
-                                    )
-                                }
-                            }
-                            message.role == MessageRole.ASSISTANT && text.isBlank() && message.toolCalls.isNotEmpty() -> JsonNull
-                            else -> JsonPrimitive(text)
-                        }
-                        val role = when (message.role) {
-                            MessageRole.USER -> "user"
-                            MessageRole.ASSISTANT -> "assistant"
-                            MessageRole.SYSTEM -> "system"
-                            MessageRole.TOOL -> "tool"
-                        }
-                        val calls = message.toolCalls.map { call ->
-                            OpenAiToolCall(
-                                id = call.id,
-                                function = OpenAiToolCallFunction(name = call.name, arguments = call.arguments)
-                            )
-                        }.takeIf { it.isNotEmpty() }
-                        add(OpenAiChatMessage(role = role, content = content, toolCalls = calls))
-                    }
-                }
-                val endpointHost = runCatching { java.net.URI(provider.baseUrl).host }.getOrNull()
-                val tools = functionTools.map { tool ->
-                    OpenAiTool(
-                        function = OpenAiFunctionDefinition(
-                            name = tool.name,
-                            description = tool.description,
-                            parameters = tool.parameters.toKotlinJsonObject()
-                        )
-                    )
-                }.takeIf { it.isNotEmpty() }
-                OpenAiChatRequest(
-                    model = actualModel,
-                    messages = openAiMessages,
-                    temperature = temperature.toDouble().coerceIn(0.0, 2.0),
-                    topP = topP.toDouble().coerceIn(0.0, 1.0),
-                    stream = isStream,
-                    streamOptions = if (isStream && provider.type == ProviderType.OPENAI && endpointHost.equals("api.openai.com", ignoreCase = true)) {
-                        OpenAiStreamOptions(includeUsage = true)
-                    } else null,
-                    reasoningEffort = reasoning.effort,
-                    plugins = if (nativeSearch && provider.baseUrl.contains("openrouter.ai")) listOf(OpenAiPlugin(id = "web")) else null,
-                    tools = tools,
-                    toolChoice = if (functionTools.isNotEmpty()) "auto" else null
-                ).toProviderJsonObject(OpenAiChatRequest.serializer())
-            }
+            ProviderType.GEMINI -> geminiRequestJson(provider = provider, messages = messages, modelId = modelId, systemPrompt = systemPrompt, temperature = temperature, topP = topP, searchContext = searchContext, effectiveReasoning = effectiveReasoning, lastMessage = lastMessage, mediaInput = mediaInput, nativeSearch = nativeSearch, functionTools = functionTools, allowUrlContext = allowUrlContext)
+            ProviderType.ANTHROPIC -> anthropicRequestJson(messages = messages, modelId = modelId, systemPrompt = systemPrompt, temperature = temperature, topP = topP, searchContext = searchContext, isStream = isStream, effectiveReasoning = effectiveReasoning, nativeSearch = nativeSearch, functionTools = functionTools)
+            else -> openAiRequestJson(provider = provider, messages = messages, modelId = modelId, systemPrompt = systemPrompt, temperature = temperature, topP = topP, searchContext = searchContext, isStream = isStream, effectiveReasoning = effectiveReasoning, mediaInput = mediaInput, nativeSearch = nativeSearch, functionTools = functionTools)
         }
         val modelBody = provider.models.find { it.id == modelId }?.customBody
         val mergedRequest = requestJson.toMutableMap()
@@ -1449,189 +1382,6 @@ class AIClient(
             }
         }
         return providerRequestBody(JsonObject(mergedRequest), JsonObject.serializer())
-    }
-
-    private fun <T> T.toProviderJsonObject(serializer: KSerializer<T>): JsonObject =
-        appJson.encodeToJsonElement(serializer, this).jsonObject
-
-    private fun <T> T.toProviderJsonElement(serializer: KSerializer<T>): JsonElement =
-        appJson.encodeToJsonElement(serializer, this)
-
-    private fun <T> providerRequestBody(value: T, serializer: KSerializer<T>): RequestBody =
-        appJson.encodeToString(serializer, value).toRequestBody("application/json".toMediaType())
-
-    private fun JsonObject.toGeminiSchema(): JsonObject = buildJsonObject {
-        this@toGeminiSchema.forEach { (key, value) ->
-            if (key != "additionalProperties") put(key, value.toGeminiSchemaValue(key))
-        }
-    }
-
-    private fun JsonElement.toGeminiSchemaValue(propertyName: String? = null): JsonElement = when (this) {
-        is JsonObject -> toGeminiSchema()
-        is JsonArray -> JsonArray(map { it.toGeminiSchemaValue() })
-        is JsonPrimitive -> if (propertyName == "type" && isString) JsonPrimitive(content.uppercase()) else this
-    }
-
-    private fun String.asJsonObject(): JsonObject = runCatching {
-        appJson.parseToJsonElement(this).jsonObject
-    }.getOrElse {
-        buildJsonObject {}
-    }
-
-    private fun hasUnexecutedToolCalls(json: JSONObject, providerType: ProviderType): Boolean = when (providerType) {
-        ProviderType.GEMINI -> {
-            val candidates = json.optJSONArray("candidates")
-            (0 until (candidates?.length() ?: 0)).any { candidateIndex ->
-                val parts = candidates?.optJSONObject(candidateIndex)?.optJSONObject("content")?.optJSONArray("parts")
-                (0 until (parts?.length() ?: 0)).any { partIndex ->
-                    val part = parts?.optJSONObject(partIndex)
-                    part?.has("functionCall") == true || part?.has("function_call") == true
-                }
-            }
-        }
-        ProviderType.ANTHROPIC -> {
-            val block = json.optJSONObject("content_block")
-            val blocks = json.optJSONArray("content")
-            json.optString("type") == "content_block_start" && block?.optString("type") == "tool_use" ||
-                (0 until (blocks?.length() ?: 0)).any { index -> blocks?.optJSONObject(index)?.optString("type") == "tool_use" }
-        }
-        else -> {
-            val choices = json.optJSONArray("choices")
-            (0 until (choices?.length() ?: 0)).any { index ->
-                val choice = choices?.optJSONObject(index) ?: return@any false
-                val delta = choice.optJSONObject("delta")
-                val message = choice.optJSONObject("message")
-                val tools = delta?.optJSONArray("tool_calls") ?: message?.optJSONArray("tool_calls")
-                (tools?.length() ?: 0) > 0 || delta?.has("function_call") == true || message?.has("function_call") == true
-            }
-        }
-    }
-
-    private fun parseOpenAIStreamChunk(json: JSONObject): String {
-        return try {
-            // Anthropic streams text as content_block_delta events.
-            if (json.optString("type") == "content_block_delta") {
-                val delta = json.optJSONObject("delta") ?: return ""
-                return if (delta.optString("type") == "text_delta") delta.optString("text", "") else ""
-            }
-            val choices = json.optJSONArray("choices") ?: return ""
-            if (choices.length() == 0) return ""
-            val first = choices.optJSONObject(0) ?: return ""
-            val delta = first.optJSONObject("delta")
-            if (delta != null) responseText(delta.opt("content"))
-            else responseText(first.optJSONObject("message")?.opt("content"))
-        } catch (e: Exception) {
-            ""
-        }
-    }
-
-    private fun parseOpenAINonStreaming(json: JSONObject): String {
-        return try {
-            val choices = json.optJSONArray("choices") ?: return ""
-            if (choices.length() == 0) return ""
-            val first = choices.optJSONObject(0) ?: return ""
-            val message = first.optJSONObject("message")
-            responseText(message?.opt("content")).ifBlank {
-                first.optString("text", json.optString("content", ""))
-            }
-        } catch (e: Exception) {
-            ""
-        }
-    }
-
-    private fun parseAnthropicResponse(json: JSONObject): String {
-        val content = json.optJSONArray("content") ?: return ""
-        return buildString {
-            for (index in 0 until content.length()) {
-                val block = content.optJSONObject(index) ?: continue
-                if (block.optString("type") == "text") append(block.optString("text", ""))
-            }
-        }
-    }
-
-    private fun parseAgentStep(json: JSONObject, providerType: ProviderType): AgentStep {
-        val usage = parseTokenUsage(json, providerType)
-        return when (providerType) {
-        ProviderType.GEMINI -> {
-            val candidate = json.optJSONArray("candidates")?.optJSONObject(0)
-            val parts = candidate?.optJSONObject("content")?.optJSONArray("parts") ?: JSONArray()
-            val text = StringBuilder()
-            val calls = mutableListOf<ToolCall>()
-            for (index in 0 until parts.length()) {
-                val part = parts.optJSONObject(index) ?: continue
-                if (!part.optBoolean("thought", false)) text.append(part.optString("text", ""))
-                val function = part.optJSONObject("functionCall") ?: part.optJSONObject("function_call") ?: continue
-                val name = function.optString("name").takeIf { it.isNotBlank() } ?: continue
-                calls += ToolCall(
-                    id = function.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
-                    name = name,
-                    arguments = function.optJSONObject("args")?.toString()
-                        ?: function.optJSONObject("arguments")?.toString()
-                        ?: "{}"
-                )
-            }
-            AgentStep(text.toString(), calls, usage)
-        }
-        ProviderType.ANTHROPIC -> {
-            val blocks = json.optJSONArray("content") ?: JSONArray()
-            val text = StringBuilder()
-            val calls = mutableListOf<ToolCall>()
-            for (index in 0 until blocks.length()) {
-                val block = blocks.optJSONObject(index) ?: continue
-                when (block.optString("type")) {
-                    "text" -> text.append(block.optString("text", ""))
-                    "tool_use" -> {
-                        val name = block.optString("name").takeIf { it.isNotBlank() } ?: continue
-                        calls += ToolCall(
-                            id = block.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
-                            name = name,
-                            arguments = block.optJSONObject("input")?.toString() ?: "{}"
-                        )
-                    }
-                }
-            }
-            AgentStep(text.toString(), calls, usage)
-        }
-        else -> {
-            val message = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
-                ?: return AgentStep("", emptyList(), usage)
-            val text = responseText(message.opt("content"))
-            val calls = mutableListOf<ToolCall>()
-            val toolCalls = message.optJSONArray("tool_calls") ?: JSONArray()
-            for (index in 0 until toolCalls.length()) {
-                val item = toolCalls.optJSONObject(index) ?: continue
-                val function = item.optJSONObject("function") ?: continue
-                val name = function.optString("name").takeIf { it.isNotBlank() } ?: continue
-                calls += ToolCall(
-                    id = item.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
-                    name = name,
-                    arguments = function.optString("arguments", "{}").ifBlank { "{}" }
-                )
-            }
-            val legacyCall = message.optJSONObject("function_call")
-            if (calls.isEmpty() && legacyCall != null) {
-                val name = legacyCall.optString("name")
-                if (name.isNotBlank()) calls += ToolCall(
-                    id = java.util.UUID.randomUUID().toString(),
-                    name = name,
-                    arguments = legacyCall.optString("arguments", "{}").ifBlank { "{}" }
-                )
-            }
-            AgentStep(text, calls, usage)
-        }
-        }
-    }
-
-    private fun responseText(value: Any?): String = when (value) {
-        is String -> value
-        is JSONArray -> buildString {
-            for (index in 0 until value.length()) {
-                val part = value.optJSONObject(index) ?: continue
-                append(part.optString("text", ""))
-            }
-        }
-        is JSONObject -> value.optString("text", "")
-        else -> ""
     }
 
     internal fun parseGeminiResponse(json: JSONObject): String {
@@ -1652,9 +1402,6 @@ class AIClient(
             ""
         }
     }
-
-    private fun modalityList(arr: JSONArray?): List<String> =
-        arr?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
 
     /** Speech or music from text. Pollinations uses GET /audio/{text}; OpenAI-style APIs use POST /audio/speech. */
     suspend fun generateAudio(

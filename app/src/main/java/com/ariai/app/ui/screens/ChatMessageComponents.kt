@@ -245,40 +245,109 @@ internal fun AssistantBlock(
             }
         }
         imageUrls.forEach { RemoteImage(it) }
-        if (imagePath != null && !isVideoPath(imagePath) && !isAudioPath(imagePath)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = { onEdit?.invoke() }) {
-                    Text(tx("Edit"), color = Ink.copy(alpha = 0.7f), fontSize = 13.sp)
-                }
-                TextButton(onClick = { onSave?.invoke() }) {
-                    Text(tx("Save"), color = Ink.copy(alpha = 0.7f), fontSize = 13.sp)
-                }
-            }
-        } else if (onCopy != null && isError) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
+        AssistantActionRow(
+            imagePath = imagePath,
+            isError = isError,
+            retryable = retryable,
+            actions = AssistantActionCallbacks(
+                onCopy = onCopy,
+                onShare = onShare,
+                onBranch = onBranch,
+                onRetry = onRetry,
+                onEdit = onEdit,
+                onSave = onSave
+            )
+        )
+    }
+}
+
+/** Callbacks for the buttons under an assistant reply. A null callback hides or disables its action. */
+private data class AssistantActionCallbacks(
+    val onCopy: (() -> Unit)?,
+    val onShare: (() -> Unit)?,
+    val onBranch: (() -> Unit)?,
+    val onRetry: (() -> Unit)?,
+    val onEdit: (() -> Unit)?,
+    val onSave: (() -> Unit)?
+)
+
+/** Which action set fits an assistant reply: generated image, failed text reply, or normal text reply. */
+private enum class AssistantActionSet { IMAGE, ERROR, TEXT, NONE }
+
+private fun isImageReply(imagePath: String?): Boolean =
+    imagePath != null && !isVideoPath(imagePath) && !isAudioPath(imagePath)
+
+private fun assistantActionSet(imagePath: String?, isError: Boolean, actions: AssistantActionCallbacks): AssistantActionSet {
+    val canCopy = actions.onCopy != null
+    return when {
+        isImageReply(imagePath) -> AssistantActionSet.IMAGE
+        canCopy && isError -> AssistantActionSet.ERROR
+        canCopy -> AssistantActionSet.TEXT
+        else -> AssistantActionSet.NONE
+    }
+}
+
+@Composable
+private fun AssistantActionRow(
+    imagePath: String?,
+    isError: Boolean,
+    retryable: Boolean,
+    actions: AssistantActionCallbacks
+) {
+    when (assistantActionSet(imagePath, isError, actions)) {
+        AssistantActionSet.IMAGE -> ImageActionRow(actions)
+        AssistantActionSet.ERROR -> ErrorActionRow(retryable, actions)
+        AssistantActionSet.TEXT -> TextActionRow(retryable, actions)
+        AssistantActionSet.NONE -> Unit
+    }
+}
+
+/** Edit and save for generated images. */
+@Composable
+private fun ImageActionRow(actions: AssistantActionCallbacks) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        TextButton(onClick = { actions.onEdit?.invoke() }) {
+            Text(tx("Edit"), color = Ink.copy(alpha = 0.7f), fontSize = 13.sp)
+        }
+        TextButton(onClick = { actions.onSave?.invoke() }) {
+            Text(tx("Save"), color = Ink.copy(alpha = 0.7f), fontSize = 13.sp)
+        }
+    }
+}
+
+/** Copy and, when allowed, retry for a failed text reply. */
+@Composable
+private fun ErrorActionRow(retryable: Boolean, actions: AssistantActionCallbacks) {
+    val onCopy = actions.onCopy
+    val onRetry = actions.onRetry
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (onCopy != null) ActionIcon(Icons.Default.ContentCopy, tx("Copy"), onCopy)
+        if (retryable && onRetry != null) {
+            TextButton(
+                onClick = onRetry,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
             ) {
-                ActionIcon(Icons.Default.ContentCopy, tx("Copy"), onCopy)
-                if (retryable && onRetry != null) {
-                    TextButton(
-                        onClick = onRetry,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text(tx("Retry"), fontSize = 13.sp)
-                    }
-                }
-            }
-        } else if (onCopy != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                ActionIcon(Icons.Default.ContentCopy, tx("Copy"), onCopy)
-                ActionIcon(Icons.Default.Share, tx("Share"), onShare ?: {})
-                ActionIcon(Icons.Default.CallSplit, tx("Branch"), onBranch ?: {})
-                if (retryable && onRetry != null) ActionIcon(Icons.Default.Refresh, tx("Retry"), onRetry)
+                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(tx("Retry"), fontSize = 13.sp)
             }
         }
+    }
+}
+
+/** Copy, share, branch and, when allowed, retry for a normal text reply. */
+@Composable
+private fun TextActionRow(retryable: Boolean, actions: AssistantActionCallbacks) {
+    val onCopy = actions.onCopy
+    val onRetry = actions.onRetry
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (onCopy != null) ActionIcon(Icons.Default.ContentCopy, tx("Copy"), onCopy)
+        ActionIcon(Icons.Default.Share, tx("Share"), actions.onShare ?: {})
+        ActionIcon(Icons.Default.CallSplit, tx("Branch"), actions.onBranch ?: {})
+        if (retryable && onRetry != null) ActionIcon(Icons.Default.Refresh, tx("Retry"), onRetry)
     }
 }
 

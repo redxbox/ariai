@@ -188,7 +188,7 @@ private fun providerMarkKind(type: ProviderType?, name: String?): ProviderMarkKi
     }
 }
 
-/** A small, original neural-brain mark with connected binary-style nodes for AriAI. */
+/** A small, original neural-brain mark with connected binary-style nodes for AriAi. */
 @Composable
 fun AriBinaryBrainMark(
     modifier: Modifier = Modifier,
@@ -294,7 +294,7 @@ private fun SpectrumSparkle(iconSize: Dp) {
 fun providerBrandColor(provider: Provider?): Color = providerBrandColor(provider?.type, provider?.name)
 
 private fun providerBrandColor(type: ProviderType?, name: String?): Color = when {
-    type == null -> AriAccent
+    type == null -> AriCustom
     name?.contains("deepseek", ignoreCase = true) == true -> Color(0xFF5786FE)
     name?.contains("openrouter", ignoreCase = true) == true -> Color(0xFF94A3B8)
     type == ProviderType.OPENAI || name?.contains("openai", ignoreCase = true) == true -> AriOpenAI

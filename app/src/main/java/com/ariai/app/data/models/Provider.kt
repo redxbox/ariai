@@ -69,7 +69,21 @@ data class AIModel(
     /** Model returns audio (speech or music). */
     val supportsAudioGen: Boolean = false,
     /** Model returns text. False for image-only models. */
-    val outputsText: Boolean = true
+    val outputsText: Boolean = true,
+    /** Model accepts audio input (from provider metadata: input_modalities). */
+    val supportsAudioInput: Boolean = false,
+    /** Model accepts video input (from provider metadata: input_modalities). */
+    val supportsVideoInput: Boolean = false,
+    /** The user edited this model's capabilities by hand; API refreshes must not overwrite them. */
+    val capabilityOverridden: Boolean = false,
+    /** Disabled models stay in the provider but are hidden from the chat model picker. */
+    val enabled: Boolean = true,
+    /** When false, no reasoning/thinking parameters are sent to this model. */
+    val supportsReasoning: Boolean = true,
+    /** Send chat through the OpenAI Response API (`/responses`) instead of Chat Completions. */
+    val useResponseApi: Boolean = false,
+    /** Send earlier replies' reasoning text back to this model (OpenAI-compatible chat only). */
+    val includeHistoryReasoning: Boolean = false
 ) : Parcelable
 
 fun getDefaultModelsForType(type: ProviderType, providerId: String): List<AIModel> {

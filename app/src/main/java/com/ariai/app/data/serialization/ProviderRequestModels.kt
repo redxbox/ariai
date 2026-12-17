@@ -27,7 +27,8 @@ internal data class OpenAiChatMessage(
     val content: JsonElement,
     val name: String? = null,
     @SerialName("tool_call_id") val toolCallId: String? = null,
-    @SerialName("tool_calls") val toolCalls: List<OpenAiToolCall>? = null
+    @SerialName("tool_calls") val toolCalls: List<OpenAiToolCall>? = null,
+    @SerialName("reasoning_content") val reasoningContent: String? = null
 )
 
 @Serializable
@@ -44,6 +45,15 @@ internal data class OpenAiImageContentPart(
 
 @Serializable
 internal data class OpenAiImageUrl(val url: String)
+
+@Serializable
+internal data class OpenAiInputAudioPart(
+    val type: String = "input_audio",
+    @SerialName("input_audio") val inputAudio: OpenAiInputAudio
+)
+
+@Serializable
+internal data class OpenAiInputAudio(val data: String, val format: String)
 
 @Serializable
 internal data class OpenAiToolCall(

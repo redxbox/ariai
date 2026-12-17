@@ -1,7 +1,6 @@
 package com.ariai.app.ui.theme
 
 import android.app.Activity
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -16,18 +15,18 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
 private val DarkColorScheme = darkColorScheme(
-    primary = AriAccentLight,
-    onPrimary = Color(0xFF073E42),
-    primaryContainer = Color(0xFF17484D),
-    onPrimaryContainer = Color(0xFFD2ECE7),
-    secondary = Color(0xFFA6D9C7),
-    onSecondary = Color(0xFF123C32),
-    secondaryContainer = Color(0xFF244A40),
-    onSecondaryContainer = Color(0xFFD7EEE5),
-    tertiary = Color(0xFFB5DBA8),
-    onTertiary = Color(0xFF233B1D),
-    tertiaryContainer = Color(0xFF354D2E),
-    onTertiaryContainer = Color(0xFFD0E8C6),
+    primary = DarkAriPalette.ink,
+    onPrimary = DarkAriPalette.paper,
+    primaryContainer = DarkAriPalette.fold,
+    onPrimaryContainer = DarkAriPalette.ink,
+    secondary = DarkAriPalette.muted,
+    onSecondary = DarkAriPalette.paper,
+    secondaryContainer = DarkAriPalette.tint,
+    onSecondaryContainer = DarkAriPalette.ink,
+    tertiary = DarkAriPalette.muted,
+    onTertiary = DarkAriPalette.paper,
+    tertiaryContainer = DarkAriPalette.tint,
+    onTertiaryContainer = DarkAriPalette.ink,
     background = DarkAriPalette.paper,
     surface = DarkAriPalette.card,
     surfaceVariant = DarkAriPalette.tint,
@@ -40,18 +39,18 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = AriAccent,
-    onPrimary = Color.White,
-    primaryContainer = AriAccentSoft,
-    onPrimaryContainer = AriAccentDark,
-    secondary = AriAccentGreen,
-    onSecondary = Color.White,
-    secondaryContainer = AriAccentGreenSoft,
-    onSecondaryContainer = AriAccentGreen,
-    tertiary = AriAccentGreen,
-    onTertiary = Color.White,
-    tertiaryContainer = AriAccentGreenSoft,
-    onTertiaryContainer = AriAccentGreen,
+    primary = LightAriPalette.ink,
+    onPrimary = LightAriPalette.card,
+    primaryContainer = LightAriPalette.tint,
+    onPrimaryContainer = LightAriPalette.ink,
+    secondary = LightAriPalette.muted,
+    onSecondary = LightAriPalette.card,
+    secondaryContainer = LightAriPalette.tint,
+    onSecondaryContainer = LightAriPalette.ink,
+    tertiary = LightAriPalette.muted,
+    onTertiary = LightAriPalette.card,
+    tertiaryContainer = LightAriPalette.tint,
+    onTertiaryContainer = LightAriPalette.ink,
     background = LightAriPalette.paper,
     surface = LightAriPalette.card,
     surfaceVariant = LightAriPalette.tint,
@@ -63,7 +62,7 @@ private val LightColorScheme = lightColorScheme(
     error = AriError
 )
 
-// A softer, more continuous corner rhythm for AriAI's main surfaces and controls.
+// A softer, more continuous corner rhythm for AriAi's main surfaces and controls.
 private val AriShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),
     small = RoundedCornerShape(16.dp),
@@ -72,6 +71,7 @@ private val AriShapes = Shapes(
     extraLarge = RoundedCornerShape(38.dp)
 )
 
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun AriAiTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -80,14 +80,9 @@ fun AriAiTheme(
 ) {
     val context = LocalContext.current
     val palette = if (darkTheme) DarkAriPalette else LightAriPalette
-    val dynamicScheme = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && dynamicColor
-    val baseScheme = when {
-        dynamicScheme && darkTheme -> dynamicDarkColorScheme(context)
-        dynamicScheme -> dynamicLightColorScheme(context)
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
-    }
-    // Dynamic accents remain user-controlled; AriAI keeps neutral paper and mint-tinted surfaces.
+    // Wallpaper colours are never used: they can bring blue or green into the app.
+    val baseScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    // AriAi keeps its icy neutral palette in every mode.
     val colorScheme = baseScheme.copy(
         background = palette.paper,
         surface = palette.card,

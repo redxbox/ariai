@@ -9,7 +9,12 @@ import kotlinx.coroutines.CancellationException
 
 /** Result of checking a provider's address and key. */
 sealed class ConnectionResult {
-    data class Ok(val models: Int, val durationMs: Long = 0) : ConnectionResult()
+    data class Ok(
+        val models: Int,
+        val durationMs: Long = 0,
+        /** Results of the chat probes (non-streaming, streaming, tool call). Empty when not run. */
+        val probes: List<ProbeStep> = emptyList()
+    ) : ConnectionResult()
     data class Failed(val problem: String, val hint: String, val code: String? = null) : ConnectionResult()
 }
 
@@ -17,7 +22,14 @@ sealed class ConnectionResult {
  * Checks whether the Base URL and API key work by asking the provider for its model list.
  * Each failure is turned into a plain explanation of what to fix.
  */
-suspend fun checkConnection(provider: Provider, fetch: suspend (Provider) -> List<AIModel>): ConnectionResult {
+/** One line of the connection report, such as "Streaming: ✓". */
+data class ProbeStep(val label: String, val ok: Boolean, val detail: String)
+
+suspend fun checkConnection(
+    provider: Provider,
+    fetch: suspend (Provider) -> List<AIModel>,
+    probe: (suspend (Provider, String) -> List<ProbeStep>)? = null
+): ConnectionResult {
     val base = provider.baseUrl.trim()
     if (!base.startsWith("https://") && !base.startsWith("http://")) {
         return ConnectionResult.Failed(
@@ -58,7 +70,10 @@ suspend fun checkConnection(provider: Provider, fetch: suspend (Provider) -> Lis
                 tx("Check that the Base URL is the API root, such as https://api.openai.com/v1")
             )
         } else {
-            ConnectionResult.Ok(models.size, durationMs)
+            // Probe a chat-capable model: the first one that can produce text, not an image model.
+            val target = models.firstOrNull { it.outputsText && !it.supportsImageGen } ?: models.first()
+            val probes = probe?.invoke(provider, target.id).orEmpty()
+            ConnectionResult.Ok(models.size, durationMs, probes)
         }
     } catch (cancelled: CancellationException) {
         throw cancelled

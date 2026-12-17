@@ -30,10 +30,24 @@ import org.xmlpull.v1.XmlPullParser
 private const val MAX_IMAGE_EDGE = 1024
 private const val MAX_TEXT_CHARS = 60_000
 private const val MAX_VIDEO_BYTES = 12L * 1024 * 1024
+private const val MAX_AUDIO_BYTES = 15L * 1024 * 1024
+private val AUDIO_EXTENSIONS = setOf("mp3", "wav", "m4a", "aac", "ogg", "opus", "flac", "3gp")
+
+private fun audioMimeFor(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
+    "mp3" -> "audio/mpeg"
+    "wav" -> "audio/wav"
+    "m4a" -> "audio/mp4"
+    "aac" -> "audio/aac"
+    "ogg", "opus" -> "audio/ogg"
+    "flac" -> "audio/flac"
+    "3gp" -> "audio/3gpp"
+    else -> "application/octet-stream"
+}
 private const val MAX_PDF_BYTES = 20L * 1024 * 1024
 private const val MAX_DOCX_XML_BYTES = 5 * 1024 * 1024
 private const val MAX_DOCX_EXPANDED_BYTES = 40L * 1024 * 1024
-internal const val MAX_PDF_EXTRACT_PAGES = 20
+// Pages are read in order until the character budget is used; this cap only bounds the work on huge files.
+internal const val MAX_PDF_EXTRACT_PAGES = 200
 internal fun pdfPageCountToExtract(pageCount: Int, maximumPages: Int = MAX_PDF_EXTRACT_PAGES): Int =
     pageCount.coerceAtLeast(0).coerceAtMost(maximumPages.coerceAtLeast(0))
 private const val MAX_OCR_PAGES = 20
@@ -45,6 +59,45 @@ private val OCR_DATA_LOCK = Any()
 private val TEXT_EXTENSIONS = setOf(
     "txt", "md", "json", "csv", "xml", "html", "kt", "java", "py", "js", "ts", "yaml", "yml", "log", "sql", "toml"
 )
+
+/**
+ * Any other file is accepted when it is plain text (code, config, logs, data files whose
+ * MIME type Android reports as octet-stream). Binary files are refused with a clear message.
+ */
+private fun readAsTextIfPossible(
+    resolver: android.content.ContentResolver,
+    uri: Uri,
+    name: String,
+    mime: String
+): ReadResult {
+    val head = resolver.openInputStream(uri)?.use { input ->
+        val buffer = ByteArray(8192)
+        val count = input.read(buffer)
+        if (count <= 0) ByteArray(0) else buffer.copyOf(count)
+    } ?: return ReadResult.Error(tx("Could not open this file."))
+    val binaryMessage = tx("This file is binary and cannot be read as text. Choose an image, video, audio, PDF, DOCX, or text file.")
+    if (head.any { it == 0.toByte() }) return ReadResult.Error(binaryMessage)
+    val text = resolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { reader ->
+        val result = StringBuilder()
+        val buffer = CharArray(4096)
+        while (result.length < MAX_TEXT_CHARS) {
+            val count = reader.read(buffer, 0, minOf(buffer.size, MAX_TEXT_CHARS - result.length))
+            if (count < 0) break
+            result.append(buffer, 0, count)
+        }
+        result.toString()
+    } ?: return ReadResult.Error(tx("Could not open this file."))
+    // Replacement characters mean the bytes were not UTF-8 text.
+    if (text.isNotEmpty() && text.count { it == '\uFFFD' } * 50 > text.length) return ReadResult.Error(binaryMessage)
+    return ReadResult.Ok(
+        Attachment(
+            type = AttachmentType.TEXT,
+            name = name,
+            mimeType = mime,
+            textContent = text
+        )
+    )
+}
 
 sealed interface ReadResult {
     data class Ok(val attachment: Attachment) : ReadResult
@@ -115,6 +168,32 @@ private fun readAttachmentOnIo(context: Context, uri: Uri, extractedDocumentText
                     )
                 )
             }
+            mime.startsWith("audio/") || name.substringAfterLast('.', "").lowercase() in AUDIO_EXTENSIONS -> {
+                val audioMime = if (mime.startsWith("audio/")) mime else audioMimeFor(name)
+                val size = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+                if (size > MAX_AUDIO_BYTES) return ReadResult.Error(tx("Audio is larger than 15 MB"))
+                val bytes = resolver.openInputStream(uri)?.use { input ->
+                    val output = ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    var total = 0L
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        if (total > MAX_AUDIO_BYTES) return ReadResult.Error(tx("Audio is larger than 15 MB"))
+                        output.write(buffer, 0, count)
+                    }
+                    output.toByteArray()
+                } ?: return ReadResult.Error(tx("Could not open this file."))
+                ReadResult.Ok(
+                    Attachment(
+                        type = AttachmentType.AUDIO,
+                        name = name,
+                        mimeType = audioMime,
+                        base64Data = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                    )
+                )
+            }
             mime.startsWith("video/") -> {
                 val size = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
                 if (size > MAX_VIDEO_BYTES) return ReadResult.Error(tx("Video is larger than 12 MB"))
@@ -141,7 +220,7 @@ private fun readAttachmentOnIo(context: Context, uri: Uri, extractedDocumentText
                     )
                 )
             }
-            else -> ReadResult.Error(tx("This file type is not supported yet. Choose an image, video, PDF, DOCX, or text file."))
+            else -> readAsTextIfPossible(resolver, uri, name, mime)
         }
     } catch (e: AttachmentReadException) {
         ReadResult.Error(tx(e.message ?: "Could not read this document."))
@@ -253,7 +332,12 @@ internal fun extractPdfTextFromFile(context: Context, pdfFile: File): String {
         }
         val notices = buildString {
             if (ocrUnavailable) append(OCR_UNAVAILABLE_NOTICE)
-            if (truncated) append(TRUNCATION_NOTICE)
+            if (truncated) {
+                append(TRUNCATION_NOTICE)
+                if (pageTexts.size < pdf.numberOfPages) {
+                    append("\n[Read pages 1-${pageTexts.size} of ${pdf.numberOfPages}.]")
+                }
+            }
         }
         return extracted.take((MAX_TEXT_CHARS - notices.length).coerceAtLeast(0)) + notices
     }

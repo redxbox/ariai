@@ -35,42 +35,50 @@ private val Ink: Color @Composable @ReadOnlyComposable get() = AriInk
 private val Muted: Color @Composable @ReadOnlyComposable get() = AriMuted
 private val PageBg: Color @Composable @ReadOnlyComposable get() = AriPaper
 
+/** What the composer shows: draft text, attachments, mode and the current send state. */
+internal data class ChatComposerState(
+    val pending: List<Attachment>,
+    val inputText: String,
+    val chatMode: ChatMode,
+    val selectedModelReady: Boolean,
+    val isStreaming: Boolean,
+    val isSending: Boolean,
+    val searchMode: SearchMode,
+    val listening: Boolean,
+    val activeAgent: Agent?
+)
+
+/** Actions the composer can trigger. */
+internal data class ChatComposerCallbacks(
+    val onRemoveAttachment: (String) -> Unit,
+    val onInputTextChange: (String) -> Unit,
+    val onExpand: () -> Unit,
+    val onChatModeChange: (ChatMode) -> Unit,
+    val onStopGeneration: () -> Unit,
+    val onSend: () -> Unit,
+    val onShowAttachments: () -> Unit,
+    val onShowSearch: () -> Unit,
+    val onToggleListening: () -> Unit
+)
+
 @Composable
 internal fun ChatComposerBar(
-    pending: List<Attachment>,
-    onRemoveAttachment: (String) -> Unit,
-    inputText: String,
-    onInputTextChange: (String) -> Unit,
-    onExpand: () -> Unit,
-    chatMode: ChatMode,
-    onChatModeChange: (ChatMode) -> Unit,
-    selectedModelReady: Boolean,
-    isStreaming: Boolean,
-    isSending: Boolean,
-    onStopGeneration: () -> Unit,
-    onSend: () -> Unit,
-    onShowAttachments: () -> Unit,
-    searchMode: SearchMode,
-    onShowSearch: () -> Unit,
-    listening: Boolean,
-    onToggleListening: () -> Unit,
-    activeAgent: Agent?
+    state: ChatComposerState,
+    callbacks: ChatComposerCallbacks
 ) {
+    val canSend = (state.inputText.isNotBlank() || state.pending.isNotEmpty()) &&
+        state.selectedModelReady && !state.isStreaming && !state.isSending
+    val sendButtonColor by animateColorAsState(
+        targetValue = if (canSend) AriAccent else AriAccent.copy(alpha = 0.35f),
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        label = "chat-send-background"
+    )
     Column(
-        modifier = Modifier.fillMaxWidth().background(PageBg).navigationBarsPadding().imePadding()
+        modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding()
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        if (pending.isNotEmpty()) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
-            ) {
-                items(pending, key = { it.id }) { attachment ->
-                    PendingChip(attachment) { onRemoveAttachment(attachment.id) }
-                }
-            }
-        }
+        ComposerAttachmentRow(state.pending, callbacks.onRemoveAttachment)
 
         // Keep model selection above the conversation so it never crowds message entry.
         val composerShape = RoundedCornerShape(32.dp)
@@ -89,9 +97,9 @@ internal fun ChatComposerBar(
                     .animateContentSize(tween(220, easing = FastOutSlowInEasing))
             ) {
                 // Long messages get an expand button that opens a full-screen editor.
-                if (inputText.length > 120 || inputText.contains('\n')) {
+                if (state.inputText.length > 120 || state.inputText.contains('\n')) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        IconButton(onClick = onExpand) {
+                        IconButton(onClick = callbacks.onExpand) {
                             Icon(
                                 Icons.Default.OpenInFull,
                                 contentDescription = tx("Expand message"),
@@ -101,143 +109,175 @@ internal fun ChatComposerBar(
                         }
                     }
                 }
-                if (chatMode != ChatMode.TEXT) {
+                if (state.chatMode != ChatMode.TEXT) {
                     Row(modifier = Modifier.fillMaxWidth().padding(start = 8.dp, top = 4.dp)) {
-                        ModeChip(mode = chatMode, onClose = { onChatModeChange(ChatMode.TEXT) }, modifier = Modifier)
+                        ModeChip(mode = state.chatMode, onClose = { callbacks.onChatModeChange(ChatMode.TEXT) }, modifier = Modifier)
                     }
                 }
-                val canSend = (inputText.isNotBlank() || pending.isNotEmpty()) && selectedModelReady && !isStreaming && !isSending
-                val sendButtonColor by animateColorAsState(
-                    targetValue = if (canSend) AriAccentSoft else AriAccentSoft.copy(alpha = 0.58f),
-                    animationSpec = tween(200, easing = FastOutSlowInEasing),
-                    label = "chat-send-background"
+                ComposerInputRow(state, callbacks, canSend, sendButtonColor)
+                ComposerToolRow(state, callbacks)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComposerAttachmentRow(pending: List<Attachment>, onRemoveAttachment: (String) -> Unit) {
+    if (pending.isEmpty()) return
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
+    ) {
+        items(pending, key = { it.id }) { attachment ->
+            PendingChip(attachment) { onRemoveAttachment(attachment.id) }
+        }
+    }
+}
+
+@Composable
+private fun ComposerInputRow(
+    state: ChatComposerState,
+    callbacks: ChatComposerCallbacks,
+    canSend: Boolean,
+    sendButtonColor: Color
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Resolve paragraph direction from the input itself so Persian remains RTL
+        // even when the app's interface language is English.
+        TextField(
+            value = state.inputText,
+            onValueChange = callbacks.onInputTextChange,
+            placeholder = {
+                Text(
+                    state.activeAgent?.name?.takeIf { it.isNotBlank() }?.let { "${tx("Message")} $it" }
+                        ?: tx("Message AriAi"),
+                    color = Muted
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    // Resolve paragraph direction from the input itself so Persian remains RTL
-                    // even when the app's interface language is English.
-                    TextField(
-                        value = inputText,
-                        onValueChange = onInputTextChange,
-                        placeholder = {
-                            Text(
-                                activeAgent?.name?.takeIf { it.isNotBlank() }?.let { "${tx("Message")} $it" }
-                                    ?: tx("Message AriAI"),
-                                color = Muted
-                            )
-                        },
-                        textStyle = LocalTextStyle.current.copy(
-                            textAlign = TextAlign.Start,
-                            textDirection = TextDirection.ContentOrLtr
-                        ),
-                        modifier = Modifier.weight(1f).testTag("chat-composer"),
-                        maxLines = 12,
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                            disabledContainerColor = Color.Transparent,
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent,
-                            cursorColor = Accent,
-                            focusedTextColor = Ink,
-                            unfocusedTextColor = Ink
-                        )
-                    )
-                    if (isStreaming || isSending) {
-                        // Keep a 48 dp tap target while drawing a smaller, rounded stop control.
-                        Surface(
-                            onClick = { onStopGeneration() },
-                            modifier = Modifier.size(48.dp).testTag("chat-send-button"),
-                            shape = CircleShape,
-                            color = Color.Transparent,
-                            contentColor = AriAccent,
-                            shadowElevation = 0.dp,
-                            tonalElevation = 0.dp
-                        ) {
-                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Surface(
-                                    modifier = Modifier.size(40.dp).testTag("chat-send-button-visual"),
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = AriAccentSoft,
-                                    contentColor = AriAccent,
-                                    shadowElevation = 1.dp,
-                                    tonalElevation = 0.dp
-                                ) {
-                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Default.Stop, contentDescription = tx("Stop"), modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        Surface(
-                            onClick = { onSend() },
-                            enabled = canSend,
-                            modifier = Modifier.size(48.dp).testTag("chat-send-button"),
-                            shape = CircleShape,
-                            color = Color.Transparent,
-                            contentColor = AriAccent,
-                            shadowElevation = 0.dp,
-                            tonalElevation = 0.dp
-                        ) {
-                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Surface(
-                                    modifier = Modifier.size(40.dp).testTag("chat-send-button-visual"),
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = sendButtonColor,
-                                    contentColor = AriAccent,
-                                    shadowElevation = if (canSend) 2.dp else 1.dp,
-                                    tonalElevation = 0.dp
-                                ) {
-                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            Icons.Default.ArrowUpward,
-                                            contentDescription = tx("Send"),
-                                            tint = AriAccent,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ComposerActionButton(Icons.Default.Add, tx("Add to message"), active = false) {
-                        onShowAttachments()
-                    }
-                    Spacer(Modifier.width(4.dp))
-                    ComposerActionButton(
-                        Icons.Default.Search,
-                        tx("Web search"),
-                        active = searchMode != SearchMode.OFF,
-                        stateful = true
-                    ) {
-                        onShowSearch()
-                    }
-                    Spacer(Modifier.width(4.dp))
-                    ComposerActionButton(
-                        icon = if (listening) Icons.Default.Stop else Icons.Default.Mic,
-                        description = if (listening) tx("Stop listening") else tx("Voice input"),
-                        active = listening,
-                        stateful = true,
-                        activeStateDescription = tx("Listening…")
-                    ) {
-                        onToggleListening()
-                    }
-                    if (listening) {
-                        Spacer(Modifier.width(6.dp))
-                        ListeningIndicator()
-                    }
-                    Spacer(Modifier.weight(1f))
+            },
+            textStyle = LocalTextStyle.current.copy(
+                textAlign = TextAlign.Start,
+                textDirection = TextDirection.ContentOrLtr
+            ),
+            modifier = Modifier.weight(1f).testTag("chat-composer"),
+            maxLines = 12,
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+                disabledContainerColor = Color.Transparent,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                cursorColor = Accent,
+                focusedTextColor = Ink,
+                unfocusedTextColor = Ink
+            )
+        )
+        if (state.isStreaming || state.isSending) {
+            ComposerStopButton(callbacks.onStopGeneration)
+        } else {
+            ComposerSendButton(canSend, sendButtonColor, callbacks.onSend)
+        }
+    }
+}
+
+/** Keeps a 48 dp tap target while drawing a smaller, rounded stop control. */
+@Composable
+private fun ComposerStopButton(onStop: () -> Unit) {
+    Surface(
+        onClick = { onStop() },
+        modifier = Modifier.size(48.dp).testTag("chat-send-button"),
+        shape = CircleShape,
+        color = Color.Transparent,
+        contentColor = AriPaper,
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp
+    ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Surface(
+                modifier = Modifier.size(32.dp).testTag("chat-send-button-visual"),
+                shape = CircleShape,
+                color = AriAccent,
+                contentColor = AriPaper,
+                shadowElevation = 0.dp,
+                tonalElevation = 0.dp
+            ) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Stop, contentDescription = tx("Stop"), modifier = Modifier.size(14.dp))
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ComposerSendButton(canSend: Boolean, sendButtonColor: Color, onSend: () -> Unit) {
+    Surface(
+        onClick = { onSend() },
+        enabled = canSend,
+        modifier = Modifier.size(48.dp).testTag("chat-send-button"),
+        shape = CircleShape,
+        color = Color.Transparent,
+        contentColor = AriPaper,
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp
+    ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Surface(
+                modifier = Modifier.size(32.dp).testTag("chat-send-button-visual"),
+                shape = CircleShape,
+                color = sendButtonColor,
+                contentColor = AriPaper,
+                shadowElevation = 0.dp,
+                tonalElevation = 0.dp
+            ) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Default.ArrowUpward,
+                        contentDescription = tx("Send"),
+                        tint = AriPaper,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComposerToolRow(state: ChatComposerState, callbacks: ChatComposerCallbacks) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ComposerActionButton(ComposerActionSpec(Icons.Default.Add, tx("Add to message")), active = false) {
+            callbacks.onShowAttachments()
+        }
+        Spacer(Modifier.width(4.dp))
+        ComposerActionButton(
+            ComposerActionSpec(Icons.Default.Search, tx("Web search"), stateful = true),
+            active = state.searchMode != SearchMode.OFF
+        ) {
+            callbacks.onShowSearch()
+        }
+        Spacer(Modifier.width(4.dp))
+        ComposerActionButton(
+            ComposerActionSpec(
+                icon = if (state.listening) Icons.Default.Stop else Icons.Default.Mic,
+                description = if (state.listening) tx("Stop listening") else tx("Voice input"),
+                stateful = true,
+                activeStateDescription = tx("Listening…")
+            ),
+            active = state.listening
+        ) {
+            callbacks.onToggleListening()
+        }
+        if (state.listening) {
+            Spacer(Modifier.width(6.dp))
+            ListeningIndicator()
+        }
+        Spacer(Modifier.weight(1f))
     }
 }
