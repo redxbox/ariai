@@ -30,7 +30,7 @@ jobs:
       CODESCENE_API_URL: ${{ vars.CODESCENE_API_URL }}
       CODESCENE_PROJECT_ID: ${{ vars.CODESCENE_PROJECT_ID }}
       CODESCENE_TOKEN: ${{ secrets.CODESCENE_TOKEN }}
-      CODESCENE_OUTPUT_DIR: ${{ runner.temp }}/codescene-full-scan
+      CODESCENE_OUTPUT_DIR: /tmp/codescene-full-scan
       TRIGGER_ANALYSIS: ${{ inputs.trigger_analysis }}
       CONFIRM_FULL_CODE_HEALTH: ${{ inputs.confirm_full_code_health }}
     steps:
@@ -61,7 +61,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: codescene-full-scan
-          path: ${{ runner.temp }}/codescene-full-scan
+          path: /tmp/codescene-full-scan
           if-no-files-found: warn
           retention-days: 30
 
