@@ -14,11 +14,11 @@ Artifact با نام `codescene-full-scan` شامل موارد زیر است:
 - `components.json` و پوشهٔ `components/`: مؤلفه‌ها، جزئیات هر مؤلفه، فایل‌های آن و تجربهٔ زبانی در صورت پشتیبانی API.
 - `commits.json` و `issues.json`: همهٔ صفحات commitها و issueها.
 - آمار نویسنده و branch، فعالیت commit، technical debt، تجربهٔ زبانی، repositoryها، قواعد Code Health و نسخهٔ CodeScene در صورت پشتیبانی.
-- `export-manifest.json`: تعداد رکوردها، لیست endpointهای ناموفق، حجم و SHA-256 هر فایل.
+- `export-manifest.json`: تعداد رکوردها، لیست endpointهای ناموفق، وضعیت صفحه‌بندی هر خروجی، فهرست خروجی‌های ناقص، حجم و SHA-256 هر فایل.
 - `polling-status.json` و `project-status.json`: وضعیت اجرای تحلیل.
 - `scope-preflight.json`: نتیجهٔ بررسی فعال بودن Full Scan Code Health پیش از شروع کار.
 
-اگر حتی یک endpoint درخواست‌شده در دسترس نباشد، `api_export_complete` در manifest برابر `false` می‌شود و endpointهای ازدست‌رفته صریحاً لیست می‌شوند. بنابراین گزارش ناقص به‌اشتباه کامل معرفی نمی‌شود.
+اگر حتی یک endpoint درخواست‌شده در دسترس نباشد، `api_export_complete` در manifest برابر `false` می‌شود و endpointهای ازدست‌رفته صریحاً لیست می‌شوند. هر دو خروجی `technical-debt` نیز با کلید `result` صفحه‌بندی می‌شوند و پارامتر `refactoring_targets=true` در همهٔ صفحات حفظ می‌شود. بخش `pagination` در manifest برای هر خروجی `exported_page_count`، `max_pages`، `record_count` و `complete` را ثبت می‌کند؛ اگر صفحه‌ای دریافت نشود، خروجی در `incomplete_exports` قرار می‌گیرد و `api_export_complete` برابر `false` می‌شود. بنابراین گزارش ناقص به‌اشتباه کامل معرفی نمی‌شود.
 
 **محدودیت:** این Artifact همهٔ دادهٔ قابل‌دسترس از REST API نسخهٔ 2 را جمع می‌کند؛ لزوماً همهٔ اطلاعات داخلی دیسک CodeScene یا جزئیات UI-only را ندارد. تنظیمات پروژه و credentialهای PM integration عمداً export نمی‌شوند. Token نیز هرگز در Artifact نوشته نمی‌شود.
 
@@ -108,6 +108,8 @@ gh run download RUN_ID \
 /tmp/codescene-full-scan/files.json
 ```
 
+پیش از پذیرش export به‌عنوان کامل، در `export-manifest.json` بررسی کن که `api_export_complete` و `pagination_complete` هر دو `true` باشند و برای هر خروجی در `pagination` مقدار `exported_page_count` با `max_pages` برابر باشد. این بررسی فقط کامل‌بودن دریافت API را نشان می‌دهد؛ تأیید مستقل Full Scan و exclusionهای پروژه همچنان جداگانه لازم است.
+
 Artifact به‌مدت 30 روز نگه داشته می‌شود. گزارش می‌تواند شامل نام نویسندگان، issueها، مسیر ریپازیتوری‌ها و مسیر داخلی تحلیل CodeScene باشد؛ آن را مثل دادهٔ حساس پروژه مدیریت کن.
 
 ## آزمون بدون Token
@@ -128,4 +130,4 @@ python3 -m unittest discover \
 - **Timeout:** تحلیل هنوز تمام نشده، در صف است یا خطای CodeScene دارد؛ `polling-status.json` و لاگ job را بررسی کن.
 - **عدم اتصال شبکه:** سرور CodeScene باید از GitHub-hosted runner با HTTPS قابل‌دسترس باشد؛ `localhost` کافی نیست.
 - **خطای scope-preflight:** گزینهٔ **Full Scan Code Health** را در CodeScene فعال کن. اگر API تنظیم را expose نمی‌کند، پس از بررسی دستی پنل از `confirm_full_code_health` استفاده کن.
-- **`api_export_complete: false`:** فهرست `unavailable_endpoints` را ببین. ممکن است پلن، نسخهٔ CodeScene یا سطح دسترسی Token برخی endpointها را پشتیبانی نکند.
+- **`api_export_complete: false`:** فهرست `unavailable_endpoints` و `incomplete_exports` را ببین. ممکن است پلن، نسخهٔ CodeScene یا سطح دسترسی Token برخی endpointها را پشتیبانی نکند، یا دریافت یکی از صفحات یک endpoint ناقص مانده باشد.

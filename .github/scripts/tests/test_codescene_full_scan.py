@@ -236,6 +236,114 @@ class PagedExportTests(unittest.TestCase):
                     required=True,
                 )
 
+    def test_page_number_mismatch_fails_required_export(self) -> None:
+        def handler(request):
+            return response(
+                200,
+                {"page": 1, "max_pages": 2, "files": [{"path": "repeated"}]},
+            )
+
+        client, _ = make_client(handler)
+        with tempfile.TemporaryDirectory() as directory:
+            exporter = make_exporter(client, Path(directory))
+            with self.assertRaisesRegex(cs.CodeSceneError, "returned page 1"):
+                exporter.export_paged(
+                    "/projects/7/analyses/11/files",
+                    "files",
+                    "files.json",
+                    required=True,
+                )
+
+    def test_result_key_pages_preserve_query_and_output_counts(self) -> None:
+        def handler(request):
+            parsed = urllib.parse.urlsplit(request.url)
+            query = urllib.parse.parse_qs(parsed.query)
+            page = int(query["page"][0])
+            return response(
+                200,
+                {
+                    "page": page,
+                    "max_pages": 2,
+                    "result": [{"page": page}],
+                },
+            )
+
+        client, transport = make_client(handler)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            exporter = make_exporter(client, output)
+            regular = exporter.export_paged(
+                "/projects/7/analyses/11/technical-debt",
+                "result",
+                "technical-debt.json",
+            )
+            targets = exporter.export_paged(
+                "/projects/7/analyses/11/technical-debt",
+                "result",
+                "technical-debt-refactoring-targets.json",
+                query={"refactoring_targets": "true"},
+            )
+            exporter.write_manifest()
+            manifest = json.loads((output / "export-manifest.json").read_text())
+
+        self.assertEqual([item["page"] for item in regular["result"]], [1, 2])
+        self.assertEqual([item["page"] for item in targets["result"]], [1, 2])
+        self.assertEqual(exporter.counts["technical-debt"], 2)
+        self.assertEqual(exporter.counts["technical-debt-refactoring-targets"], 2)
+        queries = [
+            urllib.parse.parse_qs(urllib.parse.urlsplit(request.url).query)
+            for request in transport.requests
+        ]
+        self.assertEqual(len(queries), 4)
+        for query in queries[:2]:
+            self.assertNotIn("refactoring_targets", query)
+        for query in queries[2:]:
+            self.assertEqual(query["refactoring_targets"], ["true"])
+        self.assertEqual(
+            manifest["pagination"]["technical-debt.json"]["exported_page_count"],
+            2,
+        )
+        self.assertEqual(
+            manifest["pagination"]["technical-debt-refactoring-targets.json"]["exported_page_count"],
+            2,
+        )
+        self.assertTrue(manifest["api_export_complete"])
+        self.assertEqual(manifest["incomplete_exports"], [])
+
+    def test_optional_later_page_failure_is_explicitly_incomplete(self) -> None:
+        def handler(request):
+            parsed = urllib.parse.urlsplit(request.url)
+            page = int(urllib.parse.parse_qs(parsed.query)["page"][0])
+            if page == 2:
+                return response(500, {"error": "page failed"})
+            return response(
+                200,
+                {"page": 1, "max_pages": 2, "result": [{"id": "first"}]},
+            )
+
+        client, _ = make_client(handler)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            exporter = make_exporter(client, output)
+            result = exporter.export_paged(
+                "/projects/7/analyses/11/technical-debt",
+                "result",
+                "technical-debt.json",
+            )
+            self.assertIsNone(result)
+            self.assertFalse((output / "technical-debt.json").exists())
+            exporter.write_manifest()
+            manifest = json.loads((output / "export-manifest.json").read_text())
+
+        state = manifest["pagination"]["technical-debt.json"]
+        self.assertFalse(manifest["api_export_complete"])
+        self.assertFalse(manifest["pagination_complete"])
+        self.assertEqual(state["exported_page_count"], 1)
+        self.assertEqual(state["max_pages"], 2)
+        self.assertEqual(state["record_count"], 1)
+        self.assertFalse(state["complete"])
+        self.assertEqual(manifest["incomplete_exports"], [state])
+
 
 class ScopePreflightTests(unittest.TestCase):
     def test_api_verified_full_scan_and_no_config_secret_is_saved(self) -> None:
@@ -514,6 +622,18 @@ class MainIntegrationTests(unittest.TestCase):
                 return response(200, [])
             if route.endswith("commit-activity"):
                 return response(200, {"commit_activity_trend": []})
+            if route.endswith("/technical-debt"):
+                query = urllib.parse.parse_qs(urllib.parse.urlsplit(request.url).query)
+                page = int(query.get("page", ["1"])[0])
+                if query.get("refactoring_targets") == ["true"]:
+                    return response(
+                        200,
+                        {"page": page, "max_pages": 1, "result": [{"target": page}]},
+                    )
+                return response(
+                    200,
+                    {"page": page, "max_pages": 2, "result": [{"debt": page}]},
+                )
             return response(200, {})
 
         client, _ = make_client(handler)
@@ -546,6 +666,14 @@ class MainIntegrationTests(unittest.TestCase):
             self.assertTrue(manifest["triggered_new_analysis"])
             self.assertTrue(manifest["api_export_complete"])
             self.assertEqual(manifest["full_code_health_scope"]["verification"], "api-verified")
+            self.assertEqual(manifest["counts"]["technical-debt"], 2)
+            self.assertEqual(manifest["counts"]["technical-debt-refactoring-targets"], 1)
+            self.assertEqual(
+                manifest["pagination"]["technical-debt.json"]["exported_page_count"],
+                2,
+            )
+            technical_debt = json.loads((output / "technical-debt.json").read_text())
+            self.assertEqual([item["debt"] for item in technical_debt["result"]], [1, 2])
             self.assertTrue((output / "trigger-response.json").is_file())
             self.assertTrue((output / "scope-preflight.json").is_file())
             for path in output.rglob("*"):

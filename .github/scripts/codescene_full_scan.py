@@ -421,6 +421,22 @@ class AnalysisExporter:
         self.unavailable: list[dict[str, Any]] = []
         self.counts: dict[str, int] = {}
         self.component_index: list[dict[str, Any]] = []
+        # Keyed by output path so endpoints sharing a result key (notably
+        # technical-debt) cannot overwrite each other's counts or page state.
+        self.pagination: dict[str, dict[str, Any]] = {}
+
+    @property
+    def incomplete_paginated_exports(self) -> list[dict[str, Any]]:
+        return [
+            item
+            for item in self.pagination.values()
+            if not item.get("complete", False)
+            or item.get("exported_page_count") != item.get("max_pages")
+        ]
+
+    @property
+    def api_export_complete(self) -> bool:
+        return not self.unavailable and not self.incomplete_paginated_exports
 
     def _record_unavailable(self, endpoint: str, error: CodeSceneError) -> None:
         item: dict[str, Any] = {"endpoint": endpoint}
@@ -439,7 +455,8 @@ class AnalysisExporter:
             return None
         write_json(self.output_dir / relative_output, response.data)
         if isinstance(response.data, list):
-            self.counts[Path(relative_output).stem] = len(response.data)
+            count_key = Path(relative_output).with_suffix("").as_posix()
+            self.counts[count_key] = len(response.data)
         return response.data
 
     def export_paged(
@@ -451,12 +468,25 @@ class AnalysisExporter:
         query: dict[str, Any] | None = None,
         required: bool = False,
     ) -> Json | None:
+        output_path = Path(relative_output).as_posix()
+        pagination: dict[str, Any] = {
+            "endpoint": endpoint,
+            "output": output_path,
+            "result_key": key,
+            "exported_page_count": 0,
+            "max_pages": None,
+            "record_count": 0,
+            "complete": False,
+        }
+        self.pagination[output_path] = pagination
         items: list[Json] = []
         first_page: dict[str, Any] = {}
         page = 1
         max_pages = 1
         try:
             while True:
+                # Copy the original query for every request; in particular,
+                # refactoring_targets=true must also be sent on page 2+.
                 page_query = dict(query or {})
                 page_query["page"] = page
                 response = self.client.request("GET", endpoint, query=page_query)
@@ -465,15 +495,36 @@ class AnalysisExporter:
                     raise CodeSceneError(
                         f"{endpoint} page {page} did not return an object containing a '{key}' array"
                     )
+                if data.get("page") is not None:
+                    try:
+                        returned_page = int(data["page"])
+                    except (TypeError, ValueError) as error:
+                        raise CodeSceneError(
+                            f"{endpoint} page {page} returned an invalid page value"
+                        ) from error
+                    if returned_page != page:
+                        raise CodeSceneError(
+                            f"{endpoint} returned page {returned_page} when page {page} was requested"
+                        )
                 if page == 1:
                     first_page = data
                 items.extend(data[key])
+                pagination["record_count"] = len(items)
                 try:
-                    max_pages = max(1, int(data.get("max_pages", page)))
+                    # Retain the largest advertised page count. A later page
+                    # must not be able to shorten an already-known export.
+                    reported_max_pages = max(1, int(data.get("max_pages", max_pages)))
+                    max_pages = max(max_pages, reported_max_pages)
                 except (TypeError, ValueError) as error:
                     raise CodeSceneError(
                         f"{endpoint} page {page} returned an invalid max_pages value"
                     ) from error
+                pagination.update(
+                    {
+                        "exported_page_count": page,
+                        "max_pages": max_pages,
+                    }
+                )
                 print(f"Exported {endpoint} page {page}/{max_pages}", flush=True)
                 if page >= max_pages:
                     break
@@ -485,9 +536,15 @@ class AnalysisExporter:
                 if page > 10000:
                     raise CodeSceneError(f"{endpoint} exceeded the 10000-page safety limit")
         except CodeSceneError as error:
+            # Keep the partial page state even when no partial JSON file is
+            # written. The manifest must never describe this as complete.
+            pagination["complete"] = False
             if required:
                 raise
-            self._record_unavailable(endpoint, error)
+            error_endpoint = endpoint
+            if query:
+                error_endpoint += "?" + urllib.parse.urlencode(query)
+            self._record_unavailable(error_endpoint, error)
             return None
 
         combined = {
@@ -504,7 +561,14 @@ class AnalysisExporter:
             }
         )
         write_json(self.output_dir / relative_output, combined)
-        self.counts[key] = len(items)
+        # Use the output path rather than the API result key. Both technical-
+        # debt endpoints return `result`, but need independent count entries;
+        # retaining nested directories also keeps component outputs distinct.
+        count_key = Path(relative_output).with_suffix("").as_posix()
+        self.counts[count_key] = len(items)
+        # Normally the loop ends at page == max_pages. Keep the equality
+        # check explicit so inconsistent API metadata cannot be called complete.
+        pagination["complete"] = page == max_pages
         return combined
 
     def run(self) -> tuple[Json, Json | None]:
@@ -540,23 +604,29 @@ class AnalysisExporter:
             query={"page_size": 200},
         )
 
+        # The fourth tuple item is the paginated result key. Technical-debt
+        # uses `result` for both variants; treating it as a one-off optional
+        # endpoint silently saved only page 1.
         optional_endpoints = [
-            (self.analysis_path + "/commit-activity", "commit-activity.json", None),
-            (self.analysis_path + "/author-statistics", "author-statistics.json", None),
-            (self.analysis_path + "/branch-statistics", "branch-statistics.json", None),
-            (self.analysis_path + "/technical-debt", "technical-debt.json", None),
+            (self.analysis_path + "/commit-activity", "commit-activity.json", None, None),
+            (self.analysis_path + "/author-statistics", "author-statistics.json", None, None),
+            (self.analysis_path + "/branch-statistics", "branch-statistics.json", None, None),
+            (self.analysis_path + "/technical-debt", "technical-debt.json", None, "result"),
             (
                 self.analysis_path + "/technical-debt",
                 "technical-debt-refactoring-targets.json",
                 {"refactoring_targets": "true"},
+                "result",
             ),
-            (self.analysis_path + "/experience/languages", "experience-languages.json", None),
-            (self.client.project_path + "/repositories", "repositories.json", None),
-            ("/metadata/code-health-rules", "code-health-rules.json", None),
-            ("/version", "version.json", None),
+            (self.analysis_path + "/experience/languages", "experience-languages.json", None, None),
+            (self.client.project_path + "/repositories", "repositories.json", None, None),
+            ("/metadata/code-health-rules", "code-health-rules.json", None, None),
+            ("/version", "version.json", None, None),
         ]
-        for endpoint, output, query in optional_endpoints:
-            if query:
+        for endpoint, output, query, result_key in optional_endpoints:
+            if result_key is not None:
+                self.export_paged(endpoint, result_key, output, query=query)
+            elif query:
                 try:
                     response = self.client.request("GET", endpoint, query=query)
                     write_json(self.output_dir / output, response.data)
@@ -657,11 +727,13 @@ class AnalysisExporter:
             unavailable=self.unavailable,
             component_index=self.component_index,
             scope_preflight=self.scope_preflight,
+            pagination=self.pagination,
         )
         (self.output_dir / "report.md").write_text(report, encoding="utf-8")
 
     def write_manifest(self) -> None:
         files: list[dict[str, Any]] = []
+        incomplete_exports = self.incomplete_paginated_exports
         for path in sorted(self.output_dir.rglob("*")):
             if not path.is_file() or path.name == "export-manifest.json":
                 continue
@@ -685,13 +757,17 @@ class AnalysisExporter:
                 "full_code_health_scope": self.scope_preflight,
                 "started_at": self.started_at,
                 "completed_at": utc_now(),
-                "api_export_complete": not self.unavailable,
+                "api_export_complete": self.api_export_complete,
+                "pagination_complete": not incomplete_exports,
                 "unavailable_endpoints": self.unavailable,
+                "pagination": self.pagination,
+                "incomplete_exports": incomplete_exports,
                 "counts": self.counts,
                 "notes": [
                     "All pages of successful paginated endpoints are combined without dropping item fields.",
+                    "pagination records output-specific page counts, record counts, and completion state.",
                     "Project configuration and PM integration credentials are intentionally not exported.",
-                    "Unavailable endpoints are listed explicitly; api_export_complete is false when any exist.",
+                    "api_export_complete is false for unavailable endpoints or incomplete paginated exports.",
                     "Artifacts can contain author names, issue data, repository paths, and internal analysis paths.",
                 ],
                 "files": files,
@@ -707,12 +783,20 @@ def build_markdown_report(
     unavailable: list[dict[str, Any]],
     component_index: list[dict[str, Any]],
     scope_preflight: Json = None,
+    pagination: dict[str, dict[str, Any]] | None = None,
 ) -> str:
     """Build a concise index; the JSON files remain the authoritative full export."""
 
     analysis = analysis if isinstance(analysis, dict) else {}
     metrics = analysis.get("high_level_metrics") or {}
     summary = analysis.get("summary") or {}
+    pagination = pagination or {}
+    incomplete_pagination = [
+        item
+        for item in pagination.values()
+        if not item.get("complete", False)
+        or item.get("exported_page_count") != item.get("max_pages")
+    ]
     lines = [
         f"# CodeScene full analysis: {analysis.get('name') or analysis.get('id')}",
         "",
@@ -748,11 +832,12 @@ def build_markdown_report(
                 ]
             )
 
-    if unavailable:
+    if unavailable or incomplete_pagination:
         lines.extend(
             [
-                "> **Warning:** one or more API endpoints were unavailable. This is a partial",
-                "> API export, not a complete one; see `export-manifest.json` for details.",
+                "> **Warning:** one or more API endpoints or pages were unavailable or incomplete.",
+                "> This is a partial API export, not a complete one; see `export-manifest.json`",
+                "> and the pagination table below for details.",
                 "",
             ]
         )
@@ -775,12 +860,42 @@ def build_markdown_report(
             lines.append(f"| {label} | {markdown_value(coverage[key])} |")
 
     lines.extend(["", "## Exported record counts", "", "| Record | Count |", "|---|---:|"])
-    for key in ("files", "components", "commits", "issues", "author-statistics", "branch-statistics"):
+    for key in (
+        "files",
+        "components",
+        "commits",
+        "issues",
+        "author-statistics",
+        "branch-statistics",
+        "technical-debt",
+        "technical-debt-refactoring-targets",
+    ):
         if key in counts:
             lines.append(f"| {key} | {counts[key]} |")
     for key in ("commits", "entities", "change_entities", "authors_count", "active_authors_count"):
         if key in summary:
             lines.append(f"| Analysis summary: {key} | {markdown_value(summary[key])} |")
+
+    if pagination:
+        lines.extend(
+            [
+                "",
+                "## Paginated exports",
+                "",
+                "| Output | Pages exported | Max pages | Records | Status |",
+                "|---|---:|---:|---:|---|",
+            ]
+        )
+        for output, item in sorted(pagination.items()):
+            complete = item.get("complete", False) and item.get("exported_page_count") == item.get("max_pages")
+            status = "complete" if complete else "INCOMPLETE"
+            lines.append(
+                f"| `{markdown_text(output)}` "
+                f"| {markdown_value(item.get('exported_page_count'))} "
+                f"| {markdown_value(item.get('max_pages'))} "
+                f"| {markdown_value(item.get('record_count'))} "
+                f"| {status} |"
+            )
 
     revisions = analysis.get("analysis_repo_revisions") or []
     if revisions:
@@ -932,7 +1047,8 @@ def write_artifact_readme(output_dir: Path) -> None:
         "2. Read export-manifest.json to verify endpoint coverage, counts, and SHA-256 hashes.\n"
         "3. Use the JSON files for the complete data returned by each successful endpoint.\n"
         "4. polling-status.json and project-status.json describe the completed analysis state.\n\n"
-        "If api_export_complete is false, unavailable_endpoints lists exactly what is missing.\n"
+        "If api_export_complete is false, unavailable_endpoints and incomplete_exports list what is missing.\n"
+        "pagination records each output's exported pages, maximum pages, records, and completion state.\n"
         "Project configuration and PM integration credentials are not exported.\n"
         "The access token is not exported. Treat the artifact as sensitive: it can contain\n"
         "author names, issue data, repository paths, and internal CodeScene analysis paths.\n",
@@ -1033,7 +1149,7 @@ def main(argv: list[str] | None = None) -> int:
     exporter.write_manifest()
     print(
         f"CodeScene analysis {analysis_id} exported to {output_dir} "
-        f"(api_export_complete={str(not exporter.unavailable).lower()})",
+        f"(api_export_complete={str(exporter.api_export_complete).lower()})",
         flush=True,
     )
     return 0
