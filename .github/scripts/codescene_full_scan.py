@@ -621,13 +621,7 @@ class AnalysisExporter:
         return combined
 
     def run(self) -> tuple[Json, Json | None]:
-        analysis_response = self.client.request("GET", self.analysis_path)
-        analysis = analysis_response.data
-        if analysis_id_of(analysis) != self.analysis_id:
-            raise CodeSceneError("CodeScene returned a different analysis ID than requested")
-        write_json(self.output_dir / "analysis.json", analysis)
-
-        # Files are mandatory: silently producing a partial file list is never allowed.
+        analysis = self._read_analysis()
         files = self.export_paged(
             self.analysis_path + "/files",
             "files",
@@ -635,6 +629,21 @@ class AnalysisExporter:
             query={"page_size": 200, "order_by": "change_frequency"},
             required=True,
         )
+        components = self._export_core_collections()
+        self._export_optional_endpoints()
+        self._export_component_details(components)
+        self._write_project_status()
+        return analysis, files
+
+    def _read_analysis(self) -> Json:
+        analysis_response = self.client.request("GET", self.analysis_path)
+        analysis = analysis_response.data
+        if analysis_id_of(analysis) != self.analysis_id:
+            raise CodeSceneError("CodeScene returned a different analysis ID than requested")
+        write_json(self.output_dir / "analysis.json", analysis)
+        return analysis
+
+    def _export_core_collections(self) -> Json | None:
         components = self.export_paged(
             self.analysis_path + "/components",
             "components",
@@ -652,7 +661,9 @@ class AnalysisExporter:
             "issues.json",
             query={"page_size": 200},
         )
+        return components
 
+    def _export_optional_endpoints(self) -> None:
         # The fourth tuple item is the paginated result key. Technical-debt
         # uses `result` for both variants; treating it as a one-off optional
         # endpoint silently saved only page 1.
@@ -673,27 +684,37 @@ class AnalysisExporter:
             ("/version", "version.json", None, None),
         ]
         for endpoint, output, query, result_key in optional_endpoints:
-            if result_key is not None:
-                self.export_paged(endpoint, result_key, output, query=query)
-            elif query:
-                try:
-                    response = self.client.request("GET", endpoint, query=query)
-                    write_json(self.output_dir / output, response.data)
-                except CodeSceneError as error:
-                    self._record_unavailable(endpoint + "?" + urllib.parse.urlencode(query), error)
-            else:
-                self.export_optional(endpoint, output)
+            self._export_optional_endpoint(endpoint, output, query, result_key)
 
+    def _export_optional_endpoint(
+        self,
+        endpoint: str,
+        output: str,
+        query: dict[str, Any] | None,
+        result_key: str | None,
+    ) -> None:
+        if result_key is not None:
+            self.export_paged(endpoint, result_key, output, query=query)
+        elif query:
+            try:
+                response = self.client.request("GET", endpoint, query=query)
+                write_json(self.output_dir / output, response.data)
+            except CodeSceneError as error:
+                self._record_unavailable(endpoint + "?" + urllib.parse.urlencode(query), error)
+        else:
+            self.export_optional(endpoint, output)
+
+    def _export_component_details(self, components: Json | None) -> None:
         if components:
             self._export_components(components.get("components", []))
 
+    def _write_project_status(self) -> None:
         safe_project = {
             key: self.project.get(key)
             for key in ("id", "name", "analysis_status", "analysis_errors")
             if key in self.project
         }
         write_json(self.output_dir / "project-status.json", safe_project)
-        return analysis, files
 
     def _export_components(self, components: list[Json]) -> None:
         for index, component in enumerate(components, start=1):
