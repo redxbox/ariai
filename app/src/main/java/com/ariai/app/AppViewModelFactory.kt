@@ -1,5 +1,7 @@
 package com.ariai.app
 
+import com.ariai.app.ui.screens.AppViewModel
+
 class AppViewModelFactory(
     private val repository: com.ariai.app.data.repository.ChatRepository,
     private val prefs: com.ariai.app.data.local.PreferencesManager,

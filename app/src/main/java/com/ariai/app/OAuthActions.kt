@@ -8,6 +8,7 @@ import com.ariai.app.data.models.McpServerItem
 import com.ariai.app.data.models.OAuth2Config
 import com.ariai.app.data.models.Provider
 import com.ariai.app.data.remote.OAuthAuthorizationLauncher
+import com.ariai.app.ui.screens.AppViewModel
 import com.ariai.app.util.tx
 import kotlinx.coroutines.launch
 
