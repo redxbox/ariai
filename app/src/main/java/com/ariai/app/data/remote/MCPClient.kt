@@ -50,10 +50,6 @@ import java.util.concurrent.atomic.AtomicLong
 
 private const val DEFAULT_MCP_TOOL_CALL_TIMEOUT_MS = 120_000L
 
-private fun cursorParams(cursor: String?): JsonObject = buildJsonObject {
-    cursor?.let { put("cursor", it) }
-}
-
 private fun toolCallParams(name: String, arguments: JSONObject): JsonObject {
     val payload = McpToolCallParams(name = name, arguments = arguments.toKotlinJsonObject())
     return appJson.encodeToJsonElement(McpToolCallParams.serializer(), payload).jsonObject
@@ -404,112 +400,81 @@ class MCPClient(
         suspend fun callTool(name: String, arguments: JSONObject): String
         fun setProtocolVersion(version: String) {}
 
-        suspend fun listTools(): List<MCPTool> {
-            val tools = mutableListOf<MCPTool>()
-            val seenToolNames = mutableSetOf<String>()
-            val seenCursors = mutableSetOf<String>()
-            var cursor: String? = null
-            for (page in 0 until MAX_TOOL_PAGES) {
-                val result = request("tools/list", cursorParams(cursor))
-                val array = result.optJSONArray("tools") ?: JSONArray()
-                for (index in 0 until array.length()) {
-                    if (tools.size >= MAX_TOOLS_PER_SERVER) break
-                    val item = array.optJSONObject(index) ?: continue
-                    val name = item.optString("name").trim()
-                        .takeIf { candidate -> McpOutputSanitizer.isSafeIdentifier(candidate, MAX_TOOL_NAME_LENGTH) }
-                        ?: continue
-                    if (!seenToolNames.add(name)) continue
-                    val description = McpOutputSanitizer.sanitizeForDisplay(
-                        item.optString("description"),
-                        MAX_TOOL_DESCRIPTION_LENGTH
-                    )
-                    val rawSchema = item.optJSONObject("inputSchema")?.toString()
-                        ?: item.optString("inputSchema").takeIf { it.startsWith("{") }
-                    val schema = normalizeInputSchema(rawSchema)
-                    tools += MCPTool(name, description, schema)
-                }
-                if (tools.size >= MAX_TOOLS_PER_SERVER) break
-                val next = result.optString("nextCursor").takeIf { it.isNotBlank() } ?: break
-                if (next.length > MAX_CURSOR_LENGTH || !seenCursors.add(next)) break
-                cursor = next
+        suspend fun listTools(): List<MCPTool> = listMcpCatalog(
+            spec = McpCatalogPageSpec("tools/list", "tools", MAX_TOOL_PAGES, MAX_TOOLS_PER_SERVER),
+            requestPage = { method, params -> request(method, params) },
+            keyForItem = { item ->
+                item.optString("name").trim()
+                    .takeIf { candidate -> McpOutputSanitizer.isSafeIdentifier(candidate, MAX_TOOL_NAME_LENGTH) }
+            },
+            parseItem = { item, name ->
+                val description = McpOutputSanitizer.sanitizeForDisplay(
+                    item.optString("description"),
+                    MAX_TOOL_DESCRIPTION_LENGTH
+                )
+                val rawSchema = item.optJSONObject("inputSchema")?.toString()
+                    ?: item.optString("inputSchema").takeIf { it.startsWith("{") }
+                MCPTool(name, description, normalizeInputSchema(rawSchema))
             }
-            return tools
-        }
+        )
 
-        suspend fun listResources(): List<MCPResource> {
-            val resources = mutableListOf<MCPResource>()
-            val seenUris = mutableSetOf<String>()
-            val seenCursors = mutableSetOf<String>()
-            var cursor: String? = null
-            for (page in 0 until MAX_CATALOG_PAGES) {
-                val result = request("resources/list", cursorParams(cursor))
-                val array = result.optJSONArray("resources") ?: JSONArray()
-                for (index in 0 until array.length()) {
-                    if (resources.size >= MAX_CATALOG_ITEMS) break
-                    val item = array.optJSONObject(index) ?: continue
-                    val rawUri = item.optString("uri").trim()
-                        .takeIf { it.isNotBlank() && it.length <= MAX_RESOURCE_URI_LENGTH && it.none { char -> char.code < 0x20 } }
-                        ?: continue
-                    if (!seenUris.add(rawUri)) continue
-                    val uri = McpOutputSanitizer.sanitizeForDisplay(rawUri, MAX_RESOURCE_URI_LENGTH)
-                    val name = McpOutputSanitizer.sanitizeForDisplay(
-                        item.optString("name"),
-                        MAX_CATALOG_TEXT_LENGTH
-                    ).ifBlank { uri }
-                    val description = McpOutputSanitizer.sanitizeForDisplay(
-                        item.optString("description"),
-                        MAX_CATALOG_TEXT_LENGTH
-                    )
-                    val mimeType = McpOutputSanitizer.sanitizeForDisplay(item.optString("mimeType"), 128)
-                    resources += MCPResource(uri, name, description, mimeType)
+        suspend fun listResources(): List<MCPResource> = listMcpCatalog(
+            spec = McpCatalogPageSpec("resources/list", "resources", MAX_CATALOG_PAGES, MAX_CATALOG_ITEMS),
+            requestPage = { method, params -> request(method, params) },
+            keyForItem = { item ->
+                item.optString("uri").trim().takeIf {
+                    it.isNotBlank() && it.length <= MAX_RESOURCE_URI_LENGTH && it.none { char -> char.code < 0x20 }
                 }
-                if (resources.size >= MAX_CATALOG_ITEMS) break
-                val next = result.optString("nextCursor").takeIf { it.isNotBlank() } ?: break
-                if (next.length > MAX_CURSOR_LENGTH || !seenCursors.add(next)) break
-                cursor = next
+            },
+            parseItem = { item, rawUri ->
+                val uri = McpOutputSanitizer.sanitizeForDisplay(rawUri, MAX_RESOURCE_URI_LENGTH)
+                val name = McpOutputSanitizer.sanitizeForDisplay(
+                    item.optString("name"),
+                    MAX_CATALOG_TEXT_LENGTH
+                ).ifBlank { uri }
+                val description = McpOutputSanitizer.sanitizeForDisplay(
+                    item.optString("description"),
+                    MAX_CATALOG_TEXT_LENGTH
+                )
+                val mimeType = McpOutputSanitizer.sanitizeForDisplay(item.optString("mimeType"), 128)
+                MCPResource(uri, name, description, mimeType)
             }
-            return resources
-        }
+        )
 
         suspend fun listPrompts(): List<MCPPrompt> {
-            val prompts = mutableListOf<MCPPrompt>()
-            val seenNames = mutableSetOf<String>()
-            val seenCursors = mutableSetOf<String>()
-            var cursor: String? = null
-            for (page in 0 until MAX_CATALOG_PAGES) {
-                val result = request("prompts/list", cursorParams(cursor))
-                val array = result.optJSONArray("prompts") ?: JSONArray()
-                for (index in 0 until array.length()) {
-                    if (prompts.size >= MAX_CATALOG_ITEMS) break
-                    val item = array.optJSONObject(index) ?: continue
-                    val name = item.optString("name").trim()
+            fun parseArguments(item: JSONObject): List<MCPPromptArgument> {
+                val arguments = item.optJSONArray("arguments") ?: JSONArray()
+                return (0 until minOf(arguments.length(), MAX_PROMPT_ARGUMENTS)).mapNotNull { argumentIndex ->
+                    val argument = arguments.optJSONObject(argumentIndex) ?: return@mapNotNull null
+                    val argumentName = argument.optString("name").trim()
                         .takeIf { McpOutputSanitizer.isSafeIdentifier(it, MAX_PROMPT_NAME_LENGTH) }
-                        ?: continue
-                    if (!seenNames.add(name)) continue
-                    val arguments = item.optJSONArray("arguments") ?: JSONArray()
-                    val safeArguments = (0 until minOf(arguments.length(), MAX_PROMPT_ARGUMENTS)).mapNotNull { argumentIndex ->
-                        val argument = arguments.optJSONObject(argumentIndex) ?: return@mapNotNull null
-                        val argumentName = argument.optString("name").trim()
-                            .takeIf { McpOutputSanitizer.isSafeIdentifier(it, MAX_PROMPT_NAME_LENGTH) }
-                            ?: return@mapNotNull null
-                        MCPPromptArgument(
-                            name = argumentName,
-                            description = McpOutputSanitizer.sanitizeForDisplay(argument.optString("description"), MAX_CATALOG_TEXT_LENGTH),
-                            required = argument.optBoolean("required", false)
-                        )
-                    }
-                    prompts += MCPPrompt(
-                        name = name,
-                        description = McpOutputSanitizer.sanitizeForDisplay(item.optString("description"), MAX_CATALOG_TEXT_LENGTH),
-                        arguments = safeArguments
+                        ?: return@mapNotNull null
+                    MCPPromptArgument(
+                        name = argumentName,
+                        description = McpOutputSanitizer.sanitizeForDisplay(
+                            argument.optString("description"),
+                            MAX_CATALOG_TEXT_LENGTH
+                        ),
+                        required = argument.optBoolean("required", false)
                     )
                 }
-                if (prompts.size >= MAX_CATALOG_ITEMS) break
-                val next = result.optString("nextCursor").takeIf { it.isNotBlank() } ?: break
-                if (next.length > MAX_CURSOR_LENGTH || !seenCursors.add(next)) break
-                cursor = next
             }
-            return prompts
+            return listMcpCatalog(
+                spec = McpCatalogPageSpec("prompts/list", "prompts", MAX_CATALOG_PAGES, MAX_CATALOG_ITEMS),
+                requestPage = { method, params -> request(method, params) },
+                keyForItem = { item ->
+                    item.optString("name").trim()
+                        .takeIf { McpOutputSanitizer.isSafeIdentifier(it, MAX_PROMPT_NAME_LENGTH) }
+                },
+                parseItem = { item, name ->
+                    val safeArguments = parseArguments(item)
+                    val description = McpOutputSanitizer.sanitizeForDisplay(
+                        item.optString("description"),
+                        MAX_CATALOG_TEXT_LENGTH
+                    )
+                    MCPPrompt(name = name, description = description, arguments = safeArguments)
+                }
+            )
         }
     }
 
@@ -791,7 +756,6 @@ class MCPClient(
         const val MAX_RESOURCE_URI_LENGTH = 2_048
         const val MAX_PROMPT_NAME_LENGTH = 128
         const val MAX_PROMPT_ARGUMENTS = 32
-        const val MAX_CURSOR_LENGTH = 1_024
         const val MAX_EARLY_SSE_RESPONSES = 64
         const val DEFAULT_REQUEST_TIMEOUT_MS = 30_000L
         const val DEFAULT_CONNECT_TIMEOUT_MS = 10_000L
