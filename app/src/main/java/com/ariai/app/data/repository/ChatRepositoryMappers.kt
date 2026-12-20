@@ -6,10 +6,13 @@ import com.ariai.app.data.models.*
 // Mappers with safety
 /** OAuth2 settings when every required endpoint, client id and scope list is present and valid. */
 private fun ProviderEntity.oauthConfigOrNull(): OAuth2Config? {
-    if (
-        oauthAuthorizationEndpoint.isNullOrBlank() || oauthTokenEndpoint.isNullOrBlank() ||
-        oauthClientId.isNullOrBlank() || oauthScopes == null
-    ) return null
+    val incomplete = listOf(
+        oauthAuthorizationEndpoint.isNullOrBlank(),
+        oauthTokenEndpoint.isNullOrBlank(),
+        oauthClientId.isNullOrBlank(),
+        oauthScopes == null
+    )
+    if (incomplete.any { it }) return null
     return runCatching {
         OAuth2Config(
             authorizationEndpoint = oauthAuthorizationEndpoint.orEmpty(),
