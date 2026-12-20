@@ -318,46 +318,50 @@ class MCPClient(
         suspend fun callTool(name: String, arguments: JSONObject): String
         fun setProtocolVersion(version: String) {}
 
-        suspend fun listTools(): List<MCPTool> = listMcpCatalog(
-            spec = McpCatalogPageSpec("tools/list", "tools", MAX_TOOL_PAGES, MAX_TOOLS_PER_SERVER),
-            requestPage = { method, params -> request(method, params) },
-            keyForItem = { item ->
-                item.optString("name").trim()
-                    .takeIf { candidate -> McpOutputSanitizer.isSafeIdentifier(candidate, MAX_TOOL_NAME_LENGTH) }
-            },
-            parseItem = { item, name ->
-                val description = McpOutputSanitizer.sanitizeForDisplay(
-                    item.optString("description"),
-                    MAX_TOOL_DESCRIPTION_LENGTH
-                )
-                val rawSchema = item.optJSONObject("inputSchema")?.toString()
-                    ?: item.optString("inputSchema").takeIf { it.startsWith("{") }
-                MCPTool(name, description, normalizeInputSchema(rawSchema))
-            }
-        )
-
-        suspend fun listResources(): List<MCPResource> = listMcpCatalog(
-            spec = McpCatalogPageSpec("resources/list", "resources", MAX_CATALOG_PAGES, MAX_CATALOG_ITEMS),
-            requestPage = { method, params -> request(method, params) },
-            keyForItem = { item ->
-                item.optString("uri").trim().takeIf {
-                    it.isNotBlank() && it.length <= MAX_RESOURCE_URI_LENGTH && it.none { char -> char.code < 0x20 }
+        suspend fun listTools(): List<MCPTool> {
+            return listMcpCatalog(
+                spec = McpCatalogPageSpec("tools/list", "tools", MAX_TOOL_PAGES, MAX_TOOLS_PER_SERVER),
+                requestPage = { method, params -> request(method, params) },
+                keyForItem = { item ->
+                    item.optString("name").trim()
+                        .takeIf { candidate -> McpOutputSanitizer.isSafeIdentifier(candidate, MAX_TOOL_NAME_LENGTH) }
+                },
+                parseItem = { item, name ->
+                    val description = McpOutputSanitizer.sanitizeForDisplay(
+                        item.optString("description"),
+                        MAX_TOOL_DESCRIPTION_LENGTH
+                    )
+                    val rawSchema = item.optJSONObject("inputSchema")?.toString()
+                        ?: item.optString("inputSchema").takeIf { it.startsWith("{") }
+                    MCPTool(name, description, normalizeInputSchema(rawSchema))
                 }
-            },
-            parseItem = { item, rawUri ->
-                val uri = McpOutputSanitizer.sanitizeForDisplay(rawUri, MAX_RESOURCE_URI_LENGTH)
-                val name = McpOutputSanitizer.sanitizeForDisplay(
-                    item.optString("name"),
-                    MAX_CATALOG_TEXT_LENGTH
-                ).ifBlank { uri }
-                val description = McpOutputSanitizer.sanitizeForDisplay(
-                    item.optString("description"),
-                    MAX_CATALOG_TEXT_LENGTH
-                )
-                val mimeType = McpOutputSanitizer.sanitizeForDisplay(item.optString("mimeType"), 128)
-                MCPResource(uri, name, description, mimeType)
-            }
-        )
+            )
+        }
+
+        suspend fun listResources(): List<MCPResource> {
+            return listMcpCatalog(
+                spec = McpCatalogPageSpec("resources/list", "resources", MAX_CATALOG_PAGES, MAX_CATALOG_ITEMS),
+                requestPage = { method, params -> request(method, params) },
+                keyForItem = { item ->
+                    item.optString("uri").trim().takeIf {
+                        it.isNotBlank() && it.length <= MAX_RESOURCE_URI_LENGTH && it.none { char -> char.code < 0x20 }
+                    }
+                },
+                parseItem = { item, rawUri ->
+                    val uri = McpOutputSanitizer.sanitizeForDisplay(rawUri, MAX_RESOURCE_URI_LENGTH)
+                    val name = McpOutputSanitizer.sanitizeForDisplay(
+                        item.optString("name"),
+                        MAX_CATALOG_TEXT_LENGTH
+                    ).ifBlank { uri }
+                    val description = McpOutputSanitizer.sanitizeForDisplay(
+                        item.optString("description"),
+                        MAX_CATALOG_TEXT_LENGTH
+                    )
+                    val mimeType = McpOutputSanitizer.sanitizeForDisplay(item.optString("mimeType"), 128)
+                    MCPResource(uri, name, description, mimeType)
+                }
+            )
+        }
 
         suspend fun listPrompts(): List<MCPPrompt> {
             fun parseArguments(item: JSONObject): List<MCPPromptArgument> {
