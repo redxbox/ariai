@@ -33,11 +33,11 @@ class ChatCreationPolicyTest {
         providerId = providerB.id,
         modelId = "other"
     )
+    private val defaultProviders = listOf(providerA, providerB)
 
     @Test
     fun explicitRequestWinsOverAgentAndDefaults() {
         val selection = select(
-            providers = listOf(providerA, providerB),
             agents = listOf(agent),
             request = ChatCreationRequest(
                 providerId = providerA.id,
@@ -56,7 +56,6 @@ class ChatCreationPolicyTest {
     @Test
     fun agentSelectionIsUsedWhenRequestHasNoProviderOrModel() {
         val selection = select(
-            providers = listOf(providerA, providerB),
             agents = listOf(agent),
             request = ChatCreationRequest(
                 agentId = agent.id,
@@ -72,7 +71,6 @@ class ChatCreationPolicyTest {
     @Test
     fun defaultsAreUsedWithoutRequestOrAgentSelection() {
         val selection = select(
-            providers = listOf(providerA, providerB),
             request = ChatCreationRequest(
                 defaultProviderId = providerA.id,
                 defaultModelId = secondModel.id
@@ -115,7 +113,6 @@ class ChatCreationPolicyTest {
     @Test
     fun missingRequestedProviderFallsBackToDefaultProvider() {
         val selection = select(
-            providers = listOf(providerA, providerB),
             request = ChatCreationRequest(
                 providerId = "deleted-provider",
                 defaultProviderId = providerB.id,
@@ -139,8 +136,8 @@ class ChatCreationPolicyTest {
     }
 
     private fun select(
-        providers: List<Provider>,
-        agents: List<Agent> = emptyList(),
-        request: ChatCreationRequest
+        request: ChatCreationRequest,
+        providers: List<Provider> = defaultProviders,
+        agents: List<Agent> = emptyList()
     ): ChatCreationSelection = selectChatCreation(providers, agents, request)
 }
