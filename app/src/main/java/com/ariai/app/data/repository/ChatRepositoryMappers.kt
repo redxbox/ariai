@@ -25,8 +25,8 @@ private fun ProviderEntity.oauthConfigOrNull(): OAuth2Config? {
 }
 
 /** Stored provider type, or the generic OpenAI-compatible type when the stored value is unknown. */
-private fun ProviderEntity.providerTypeOrDefault(): ProviderType =
-    try {
+private fun ProviderEntity.providerTypeOrDefault(): ProviderType {
+    return try {
         ProviderType.valueOf(type)
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
@@ -34,9 +34,10 @@ private fun ProviderEntity.providerTypeOrDefault(): ProviderType =
         com.ariai.app.util.AppLog.warn(e, "provider type")
         ProviderType.OPENAI_COMPATIBLE
     }
+}
 
-private fun parseHeadersOrEmpty(decryptedHeaders: String?): Map<String, String> =
-    try {
+private fun parseHeadersOrEmpty(decryptedHeaders: String?): Map<String, String> {
+    return try {
         Converters().toStringMap(decryptedHeaders.orEmpty())
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
@@ -44,16 +45,19 @@ private fun parseHeadersOrEmpty(decryptedHeaders: String?): Map<String, String> 
         com.ariai.app.util.AppLog.warn(e, "custom headers parse")
         emptyMap()
     }
+}
 
 /** Stored model JSON, or "[]" when it is still encrypted and could not be decrypted. */
-private fun ProviderEntity.safeModelsJson(decryptedModels: String?): String =
-    decryptedModels ?: if (modelsJson.startsWith("enc1:")) "[]" else modelsJson
+private fun ProviderEntity.safeModelsJson(decryptedModels: String?): String {
+    return decryptedModels ?: if (modelsJson.startsWith("enc1:")) "[]" else modelsJson
+}
 
 /** Parses the stored models; a provider saved before model storage existed starts with the defaults. */
-private fun ProviderEntity.modelsWithDefaults(json: String, providerType: ProviderType): List<AIModel> =
-    modelsFromJson(json).ifEmpty {
+private fun ProviderEntity.modelsWithDefaults(json: String, providerType: ProviderType): List<AIModel> {
+    return modelsFromJson(json).ifEmpty {
         if (json == "[]") getDefaultModelsForType(providerType, id) else emptyList()
     }
+}
 
 internal fun ProviderEntity.toModel(): Provider {
     val keyVault = com.ariai.app.util.KeyVault
@@ -102,18 +106,21 @@ private fun ProviderEntity.fallbackProvider(
     decryptedKey: String?,
     apiKeyNeedsReentry: Boolean,
     providerConfigNeedsReentry: Boolean
-): Provider = Provider(
-    id = id,
-    name = name.ifBlank { "Unknown" },
-    type = ProviderType.OPENAI_COMPATIBLE,
-    baseUrl = baseUrl.ifBlank { "https://api.openai.com/v1" },
-    apiKey = decryptedKey.orEmpty(),
-    apiKeyNeedsReentry = apiKeyNeedsReentry,
-    providerConfigNeedsReentry = providerConfigNeedsReentry
-)
+): Provider {
+    return Provider(
+        id = id,
+        name = name.ifBlank { "Unknown" },
+        type = ProviderType.OPENAI_COMPATIBLE,
+        baseUrl = baseUrl.ifBlank { "https://api.openai.com/v1" },
+        apiKey = decryptedKey.orEmpty(),
+        apiKeyNeedsReentry = apiKeyNeedsReentry,
+        providerConfigNeedsReentry = providerConfigNeedsReentry
+    )
+}
 
-private fun ProviderEntity.oauthStateNeedsReentry(authType: ProviderAuthType, decryptedOAuthState: String?): Boolean =
-    authType == ProviderAuthType.OAUTH2 && oauthState?.startsWith("enc1:") == true && decryptedOAuthState == null
+private fun ProviderEntity.oauthStateNeedsReentry(authType: ProviderAuthType, decryptedOAuthState: String?): Boolean {
+    return authType == ProviderAuthType.OAUTH2 && oauthState?.startsWith("enc1:") == true && decryptedOAuthState == null
+}
 
 /** True when an encrypted headers, body or model field could not be decrypted with the current key. */
 private fun ProviderEntity.providerConfigNeedsReentry(
@@ -127,61 +134,76 @@ private fun ProviderEntity.providerConfigNeedsReentry(
     return headersLocked || bodyLocked || modelsLocked
 }
 
-internal fun Provider.toEntity() = ProviderEntity(
-    id = id,
-    name = name,
-    type = type.name,
-    baseUrl = baseUrl,
-    apiKey = com.ariai.app.util.KeyVault.encrypt(apiKey),
-    enabled = enabled,
-    customHeaders = com.ariai.app.util.KeyVault.encrypt(
-        try { Converters().fromStringMap(customHeaders) } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) { com.ariai.app.util.AppLog.warn(e, "custom headers serialize"); "" }
-    ),
-    customBody = customBody?.let(com.ariai.app.util.KeyVault::encrypt),
-    createdAt = createdAt,
-    modelsJson = com.ariai.app.util.KeyVault.encrypt(com.ariai.app.data.models.modelsToJson(models)),
-    authType = authType.name,
-    oauthAuthorizationEndpoint = oauthConfig?.normalized()?.authorizationEndpoint,
-    oauthTokenEndpoint = oauthConfig?.normalized()?.tokenEndpoint,
-    oauthClientId = oauthConfig?.normalized()?.clientId,
-    oauthScopes = oauthConfig?.normalized()?.scopes,
-    oauthRedirectUri = oauthConfig?.normalized()?.redirectUri,
-    oauthState = oauthStateJson?.takeIf(String::isNotBlank)?.let(com.ariai.app.util.KeyVault::encrypt)
-)
+internal fun Provider.toEntity(): ProviderEntity {
+    return ProviderEntity(
+        id = id,
+        name = name,
+        type = type.name,
+        baseUrl = baseUrl,
+        apiKey = com.ariai.app.util.KeyVault.encrypt(apiKey),
+        enabled = enabled,
+        customHeaders = com.ariai.app.util.KeyVault.encrypt(serializeHeaders(customHeaders)),
+        customBody = customBody?.let(com.ariai.app.util.KeyVault::encrypt),
+        createdAt = createdAt,
+        modelsJson = com.ariai.app.util.KeyVault.encrypt(com.ariai.app.data.models.modelsToJson(models)),
+        authType = authType.name,
+        oauthAuthorizationEndpoint = oauthConfig?.normalized()?.authorizationEndpoint,
+        oauthTokenEndpoint = oauthConfig?.normalized()?.tokenEndpoint,
+        oauthClientId = oauthConfig?.normalized()?.clientId,
+        oauthScopes = oauthConfig?.normalized()?.scopes,
+        oauthRedirectUri = oauthConfig?.normalized()?.redirectUri,
+        oauthState = oauthStateJson?.takeIf(String::isNotBlank)?.let(com.ariai.app.util.KeyVault::encrypt)
+    )
+}
 
-internal fun ChatEntity.toModel() = Chat(
-    id = id,
-    title = title,
-    createdAt = createdAt,
-    updatedAt = updatedAt,
-    providerId = providerId,
-    modelId = modelId,
-    agentId = agentId,
-    systemPrompt = systemPrompt,
-    temperature = temperature,
-    topP = topP,
-    folder = folder,
-    isPinned = isPinned,
-    isArchived = isArchived,
-    memoryEnabled = memoryEnabled
-)
+private fun serializeHeaders(headers: Map<String, String>): String {
+    return try {
+        Converters().fromStringMap(headers)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        com.ariai.app.util.AppLog.warn(e, "custom headers serialize")
+        ""
+    }
+}
 
-internal fun Chat.toEntity() = ChatEntity(
-    id = id,
-    title = title,
-    createdAt = createdAt,
-    updatedAt = updatedAt,
-    providerId = providerId,
-    modelId = modelId,
-    agentId = agentId,
-    systemPrompt = systemPrompt,
-    temperature = temperature,
-    topP = topP,
-    folder = folder,
-    isPinned = isPinned,
-    isArchived = isArchived,
-    memoryEnabled = memoryEnabled
-)
+internal fun ChatEntity.toModel(): Chat {
+    return Chat(
+        id = id,
+        title = title,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+        providerId = providerId,
+        modelId = modelId,
+        agentId = agentId,
+        systemPrompt = systemPrompt,
+        temperature = temperature,
+        topP = topP,
+        folder = folder,
+        isPinned = isPinned,
+        isArchived = isArchived,
+        memoryEnabled = memoryEnabled
+    )
+}
+
+internal fun Chat.toEntity(): ChatEntity {
+    return ChatEntity(
+        id = id,
+        title = title,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+        providerId = providerId,
+        modelId = modelId,
+        agentId = agentId,
+        systemPrompt = systemPrompt,
+        temperature = temperature,
+        topP = topP,
+        folder = folder,
+        isPinned = isPinned,
+        isArchived = isArchived,
+        memoryEnabled = memoryEnabled
+    )
+}
 
 /** Writes attachment data to its own storage area; failures must not silently drop the bytes. */
 internal fun Attachment.persisted(onFileSaved: (java.io.File) -> Unit): Attachment {
@@ -192,10 +214,12 @@ internal fun Attachment.persisted(onFileSaved: (java.io.File) -> Unit): Attachme
     return copy(uri = file.absolutePath, base64Data = null)
 }
 
-internal fun MessageEntity.storagePaths(): Set<String> = buildSet {
-    imagePath?.let { add(it) }
-    parseAttachments(attachmentsJson).forEach { attachment ->
-        attachment.uri?.let { add(it) }
+internal fun MessageEntity.storagePaths(): Set<String> {
+    return buildSet {
+        imagePath?.let { add(it) }
+        parseAttachments(attachmentsJson).forEach { attachment ->
+            attachment.uri?.let { add(it) }
+        }
     }
 }
 
@@ -211,22 +235,26 @@ internal fun Attachment.hydrated(): Attachment {
     }
 }
 
-private fun parseAttachments(json: String): List<Attachment> = try {
-    val array = org.json.JSONArray(json)
-    (0 until array.length()).map { i ->
-        val o = array.getJSONObject(i)
-        Attachment(
-            id = o.getString("id"),
-            type = AttachmentType.valueOf(o.getString("type")),
-            name = o.getString("name"),
-            uri = o.optString("uri").ifBlank { null },
-            mimeType = o.optString("mimeType"),
-            textContent = o.optString("textContent").ifBlank { null }
-        )
+private fun parseAttachments(json: String): List<Attachment> {
+    return try {
+        val array = org.json.JSONArray(json)
+        (0 until array.length()).map { i ->
+            val o = array.getJSONObject(i)
+            Attachment(
+                id = o.getString("id"),
+                type = AttachmentType.valueOf(o.getString("type")),
+                name = o.getString("name"),
+                uri = o.optString("uri").ifBlank { null },
+                mimeType = o.optString("mimeType"),
+                textContent = o.optString("textContent").ifBlank { null }
+            )
+        }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        com.ariai.app.util.AppLog.warn(e, "attachments parse")
+        emptyList()
     }
-} catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) {
-    com.ariai.app.util.AppLog.warn(e, "attachments parse")
-    emptyList()
 }
 
 private fun List<Attachment>.toJson(): String {
@@ -244,51 +272,58 @@ private fun List<Attachment>.toJson(): String {
     return array.toString()
 }
 
-internal fun MessageEntity.toModel() = try {
-    ChatMessage(
-        id = id,
-        chatId = chatId,
-        role = role.toEnumOr(MessageRole.USER),
-        content = content,
-        timestamp = timestamp,
-        status = status.toEnumOr(MessageStatus.SENT),
-        modelId = modelId,
-        providerId = providerId,
-        parentId = parentId,
-        branchChildren = if (branchChildren.isEmpty()) emptyList() else branchChildren.split("|||"),
-        reasoning = reasoning,
-        imagePath = imagePath,
-        attachments = parseAttachments(attachmentsJson),
-        usage = usageOrNull()
-    )
-} catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) {
-    com.ariai.app.util.AppLog.warn(e, "message toModel")
-    ChatMessage(id = id, chatId = chatId, role = MessageRole.USER, content = content, timestamp = timestamp)
+internal fun MessageEntity.toModel(): ChatMessage {
+    return try {
+        ChatMessage(
+            id = id,
+            chatId = chatId,
+            role = role.toEnumOr(MessageRole.USER),
+            content = content,
+            timestamp = timestamp,
+            status = status.toEnumOr(MessageStatus.SENT),
+            modelId = modelId,
+            providerId = providerId,
+            parentId = parentId,
+            branchChildren = if (branchChildren.isEmpty()) emptyList() else branchChildren.split("|||"),
+            reasoning = reasoning,
+            imagePath = imagePath,
+            attachments = parseAttachments(attachmentsJson),
+            usage = usageOrNull()
+        )
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        com.ariai.app.util.AppLog.warn(e, "message toModel")
+        ChatMessage(id = id, chatId = chatId, role = MessageRole.USER, content = content, timestamp = timestamp)
+    }
 }
 
 /** Token usage is stored as three columns; a row with all zeros has no usage to show. */
-private fun MessageEntity.usageOrNull(): TokenUsage? =
-    TokenUsage(promptTokens, completionTokens, totalTokens)
+private fun MessageEntity.usageOrNull(): TokenUsage? {
+    return TokenUsage(promptTokens, completionTokens, totalTokens)
         .takeIf { it.promptTokens > 0 || it.completionTokens > 0 || it.totalTokens > 0 }
+}
 
-internal fun ChatMessage.toEntity() = MessageEntity(
-    id = id,
-    chatId = chatId,
-    role = role.name,
-    content = content,
-    timestamp = timestamp,
-    status = status.name,
-    modelId = modelId,
-    providerId = providerId,
-    parentId = parentId,
-    branchChildren = branchChildren.joinToString("|||"),
-    reasoning = reasoning,
-    imagePath = imagePath,
-    attachmentsJson = attachments.toJson(),
-    promptTokens = usage?.promptTokens ?: 0,
-    completionTokens = usage?.completionTokens ?: 0,
-    totalTokens = usage?.totalTokens ?: 0
-)
+internal fun ChatMessage.toEntity(): MessageEntity {
+    return MessageEntity(
+        id = id,
+        chatId = chatId,
+        role = role.name,
+        content = content,
+        timestamp = timestamp,
+        status = status.name,
+        modelId = modelId,
+        providerId = providerId,
+        parentId = parentId,
+        branchChildren = branchChildren.joinToString("|||"),
+        reasoning = reasoning,
+        imagePath = imagePath,
+        attachmentsJson = attachments.toJson(),
+        promptTokens = usage?.promptTokens ?: 0,
+        completionTokens = usage?.completionTokens ?: 0,
+        totalTokens = usage?.totalTokens ?: 0
+    )
+}
 
 internal fun AgentEntity.toModel(): Agent {
     val storedTools = runCatching {
@@ -329,23 +364,26 @@ internal fun AgentEntity.toModel(): Agent {
     )
 }
 
-internal fun Agent.toEntity() = AgentEntity(
-    id = id,
-    name = name,
-    description = description,
-    systemPrompt = systemPrompt,
-    avatar = avatar,
-    modelId = modelId,
-    providerId = providerId,
-    temperature = temperature,
-    topP = topP,
-    toolsJson = org.json.JSONArray(tools.map { it.name }).toString(),
-    promptVariablesJson = org.json.JSONObject(promptVariables).toString(),
-    examplesJson = org.json.JSONArray(examples).toString(),
-    isBuiltIn = isBuiltIn,
-    createdAt = createdAt
-)
+internal fun Agent.toEntity(): AgentEntity {
+    return AgentEntity(
+        id = id,
+        name = name,
+        description = description,
+        systemPrompt = systemPrompt,
+        avatar = avatar,
+        modelId = modelId,
+        providerId = providerId,
+        temperature = temperature,
+        topP = topP,
+        toolsJson = org.json.JSONArray(tools.map { it.name }).toString(),
+        promptVariablesJson = org.json.JSONObject(promptVariables).toString(),
+        examplesJson = org.json.JSONArray(examples).toString(),
+        isBuiltIn = isBuiltIn,
+        createdAt = createdAt
+    )
+}
 
 /** Parses a stored enum name, falling back when the name is unknown (e.g. written by a newer app version). */
-private inline fun <reified T : Enum<T>> String.toEnumOr(default: T): T =
-    runCatching { enumValueOf<T>(this) }.getOrDefault(default)
+private inline fun <reified T : Enum<T>> String.toEnumOr(default: T): T {
+    return runCatching { enumValueOf<T>(this) }.getOrDefault(default)
+}
