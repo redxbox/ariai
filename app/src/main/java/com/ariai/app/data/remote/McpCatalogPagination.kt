@@ -31,12 +31,20 @@ private class McpCatalogAccumulator<T>(private val itemLimit: Int) {
     ) {
         for (index in 0 until array.length()) {
             if (isFull) break
-            val item = array.optJSONObject(index) ?: continue
-            val key = keyForItem(item) ?: continue
-            // Keep the original order: duplicate/invalid items are rejected before parsing.
-            if (!seenKeys.add(key)) continue
-            items += parseItem(item, key)
+            addItem(array.optJSONObject(index), keyForItem, parseItem)
         }
+    }
+
+    private fun addItem(
+        item: JSONObject?,
+        keyForItem: (JSONObject) -> String?,
+        parseItem: (JSONObject, String) -> T
+    ) {
+        val validItem = item ?: return
+        val key = keyForItem(validItem) ?: return
+        // Keep the original order: duplicate/invalid items are rejected before parsing.
+        if (!seenKeys.add(key)) return
+        items += parseItem(validItem, key)
     }
 }
 
