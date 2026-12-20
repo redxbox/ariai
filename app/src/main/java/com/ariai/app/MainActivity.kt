@@ -4,11 +4,7 @@ import androidx.compose.runtime.remember
 import com.ariai.app.ui.screens.StatsScreen
 import com.ariai.app.ui.theme.*
 
-import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -29,12 +25,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.clickable
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -50,26 +44,16 @@ import com.ariai.app.ui.components.CrashReportNotice
 import com.ariai.app.ui.drawer.AppDrawerContent
 import com.ariai.app.ui.screens.*
 import com.ariai.app.ui.theme.AriAiTheme
-import com.ariai.app.data.models.McpServerItem
-import com.ariai.app.data.models.OAuth2Config
 import com.ariai.app.data.models.Provider
 import com.ariai.app.data.models.ProviderType
-import com.ariai.app.data.remote.OAuthAuthorizationLauncher
 import com.ariai.app.data.models.SearchMode
 import com.ariai.app.util.UiLang
-import com.ariai.app.util.StoreActions
 import com.ariai.app.util.tx
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val PRIVACY_POLICY_URL = "https://github.com/redxbox/ariai/blob/main/PRIVACY_POLICY.md"
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
 
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -101,100 +85,6 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
-    }
-}
-
-/** About dialog: version, developer, support contacts, and the update check. */
-@Composable
-private fun AboutDialog(onDismiss: () -> Unit) {
-    val aboutShape = paperPopupShape(26.dp)
-    val aboutContext = LocalContext.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = paperPopupModifier(aboutShape),
-        shape = aboutShape,
-        containerColor = AriCard,
-        title = { Text(tx("About AriAi"), color = AriInk, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) },
-        text = {
-            val uriHandler = LocalUriHandler.current
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("${tx("Version")} ${BuildConfig.VERSION_NAME}", color = AriMuted)
-                Text(tx("Developer"), fontSize = 12.sp, color = AriMuted)
-                Text("وحید مهرابادی", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = AriInk)
-                Text(tx("Software engineer"), color = AriInk)
-                Text(tx("Support"), fontSize = 12.sp, color = AriMuted, modifier = Modifier.padding(top = 4.dp))
-                Text(
-                    "support@ariai.codes",
-                    color = AriInk,
-                    textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
-                    modifier = Modifier.clickable { uriHandler.openUri("mailto:support@ariai.codes?subject=AriAi") }
-                )
-                Text(
-                    "www.ariai.codes",
-                    color = AriInk,
-                    textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
-                    modifier = Modifier.clickable { uriHandler.openUri("https://www.ariai.codes") }
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(tx("Close")) }
-        },
-        dismissButton = {
-            TextButton(onClick = { StoreActions.checkUpdate(aboutContext) }) { Text(tx("Check for updates")) }
-        }
-    )
-}
-
-/**
- * While the biometric lock applies, locks protected settings when the app is stopped and asks for
- * authentication again when it returns to the foreground.
- */
-@Composable
-private fun ProtectedSettingsLifecycleEffect(
-    biometricLockEnabled: Boolean,
-    isProtectedSettingsRoute: Boolean,
-    onLocked: () -> Unit,
-    onUnlockPrompted: () -> Unit
-) {
-    DisposableEffect(biometricLockEnabled, isProtectedSettingsRoute) {
-        val lifecycle = ProcessLifecycleOwner.get().lifecycle
-        var backgrounded = false
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                backgrounded = true
-                if (biometricLockEnabled && isProtectedSettingsRoute) onLocked()
-            } else if (event == Lifecycle.Event.ON_START && backgrounded) {
-                backgrounded = false
-                if (biometricLockEnabled && isProtectedSettingsRoute) onUnlockPrompted()
-            }
-        }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
-    }
-}
-
-/** Copies the crash report to the clipboard and reports the outcome in the snackbar. */
-private fun copyCrashReportToClipboard(
-    context: Context,
-    report: String,
-    snackbarHostState: SnackbarHostState,
-    scope: kotlinx.coroutines.CoroutineScope
-) {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-    if (clipboard == null) {
-        scope.launch { snackbarHostState.showSnackbar(tx("Could not access the clipboard.")) }
-        return
-    }
-    clipboard.setPrimaryClip(ClipData.newPlainText(tx("Crash report"), report))
-    scope.launch { snackbarHostState.showSnackbar(tx("Crash report copied to clipboard.")) }
-}
-
-/** Leaves a protected settings screen after the user cancels the biometric prompt. */
-private fun leaveProtectedSettings(navController: androidx.navigation.NavHostController) {
-    navController.popBackStack()
-    if (isProtectedSettingsDestination(navController.currentBackStackEntry?.destination?.route)) {
-        navController.popBackStack()
     }
 }
 
@@ -788,89 +678,5 @@ fun AppRoot(viewModel: AppViewModel) {
             },
             onCancel = { leaveProtectedSettings(navController) }
         )
-    }
-}
-
-/** Starts OAuth sign-in for providers and MCP servers; owns the snackbar and scope it reports through. */
-private class OAuthActions(
-    private val viewModel: AppViewModel,
-    private val context: Context,
-    private val scope: kotlinx.coroutines.CoroutineScope,
-    private val snackbarHostState: SnackbarHostState
-) {
-    fun authorizeProvider(provider: Provider) = authorizeWith(
-        config = provider.oauthConfig,
-        save = { onSaved -> viewModel.persistProvider(provider, onSaved) },
-        target = { config -> OAuthTarget("PROVIDER", provider.id, provider.baseUrl, config) },
-        saveFailed = tx("Could not save provider. Please try again.")
-    )
-
-    fun authorizeMcpServer(server: McpServerItem) = authorizeWith(
-        config = server.oauthConfig,
-        save = { onSaved -> viewModel.addMcpServer(server, onSaved) },
-        target = { config -> OAuthTarget("MCP_SERVER", server.id, server.url, config) },
-        saveFailed = tx("Could not save MCP server. Please try again.")
-    )
-
-    /** Saves the owner first so the token is bound to a stored record, then opens the sign-in page. */
-    private fun authorizeWith(
-        config: OAuth2Config?,
-        save: ((Boolean) -> Unit) -> Unit,
-        target: (OAuth2Config) -> OAuthTarget,
-        saveFailed: String
-    ) {
-        if (config == null) {
-            scope.launch { snackbarHostState.showSnackbar(tx("Enter valid OAuth settings and client ID.")) }
-            return
-        }
-        save { saved ->
-            if (saved) begin(target(config))
-            else scope.launch { snackbarHostState.showSnackbar(saveFailed) }
-        }
-    }
-
-    private fun begin(target: OAuthTarget) {
-        val activity = context.findActivity()
-        if (activity == null) {
-            scope.launch { snackbarHostState.showSnackbar(tx("OAuth sign-in is unavailable here.")) }
-            return
-        }
-        val app = activity.application as AriAiApp
-        scope.launch {
-            try {
-                OAuthAuthorizationLauncher.begin(
-                    activity, app.preferencesManager, target.ownerType, target.ownerId, target.resourceUri, target.config
-                )
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                snackbarHostState.showSnackbar(failure.message ?: tx("Could not open the OAuth sign-in page."))
-            }
-        }
-    }
-}
-
-private class OAuthTarget(
-    val ownerType: String,
-    val ownerId: String,
-    val resourceUri: String,
-    val config: OAuth2Config
-)
-
-private fun isProtectedSettingsDestination(route: String?): Boolean =
-    route?.let(::isSensitiveSettingsRoute) == true
-
-class AppViewModelFactory(
-    private val repository: com.ariai.app.data.repository.ChatRepository,
-    private val prefs: com.ariai.app.data.local.PreferencesManager,
-    private val workspaceRepository: com.ariai.app.data.repository.WorkspaceRepository,
-    private val oauthSessionManager: com.ariai.app.data.remote.OAuthSessionManager
-) : androidx.lifecycle.ViewModelProvider.Factory {
-    @Suppress("UNCHECKED_CAST")
-    override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
-        if (modelClass.isAssignableFrom(AppViewModel::class.java)) {
-            return AppViewModel(repository, prefs, workspaceRepository, oauthSessionManager) as T
-        }
-        throw IllegalArgumentException("Unknown ViewModel class")
     }
 }
