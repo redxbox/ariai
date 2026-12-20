@@ -40,24 +40,42 @@ private class McpCatalogAccumulator<T>(private val itemLimit: Int) {
     }
 }
 
+private class McpCatalogPaginator<T>(
+    private val spec: McpCatalogPageSpec,
+    private val requestPage: suspend (String, JsonObject) -> JSONObject,
+    private val keyForItem: (JSONObject) -> String?,
+    private val parseItem: (JSONObject, String) -> T
+) {
+    private val catalog = McpCatalogAccumulator<T>(spec.itemLimit)
+    private val seenCursors = mutableSetOf<String>()
+    private var cursor: String? = null
+
+    suspend fun collect(): List<T> {
+        for (page in 0 until spec.maxPages) {
+            if (!collectPage()) break
+        }
+        return catalog.items
+    }
+
+    private suspend fun collectPage(): Boolean {
+        val result = requestPage(spec.method, cursorParams(cursor))
+        val array = result.optJSONArray(spec.itemsKey) ?: JSONArray()
+        catalog.addPage(array, keyForItem, parseItem)
+        if (catalog.isFull) return false
+        val next = result.optString("nextCursor").takeIf { it.isNotBlank() } ?: return false
+        if (!acceptCursor(next)) return false
+        cursor = next
+        return true
+    }
+
+    private fun acceptCursor(next: String): Boolean =
+        next.length <= MAX_CURSOR_LENGTH && seenCursors.add(next)
+}
+
 /** Shared bounded pagination for MCP tool, resource, and prompt catalogs. */
 internal suspend fun <T> listMcpCatalog(
     spec: McpCatalogPageSpec,
     requestPage: suspend (String, JsonObject) -> JSONObject,
     keyForItem: (JSONObject) -> String?,
     parseItem: (JSONObject, String) -> T
-): List<T> {
-    val catalog = McpCatalogAccumulator<T>(spec.itemLimit)
-    val seenCursors = mutableSetOf<String>()
-    var cursor: String? = null
-    for (page in 0 until spec.maxPages) {
-        val result = requestPage(spec.method, cursorParams(cursor))
-        val array = result.optJSONArray(spec.itemsKey) ?: JSONArray()
-        catalog.addPage(array, keyForItem, parseItem)
-        if (catalog.isFull) break
-        val next = result.optString("nextCursor").takeIf { it.isNotBlank() } ?: break
-        if (next.length > MAX_CURSOR_LENGTH || !seenCursors.add(next)) break
-        cursor = next
-    }
-    return catalog.items
-}
+): List<T> = McpCatalogPaginator(spec, requestPage, keyForItem, parseItem).collect()
