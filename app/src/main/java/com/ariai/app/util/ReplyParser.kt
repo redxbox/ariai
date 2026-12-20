@@ -83,6 +83,75 @@ fun splitReply(raw: String): List<ReplyPart> {
     return parts
 }
 
+private data class ReplySourceLine(
+    val start: Int,
+    val end: Int,
+    val text: String,
+    val terminated: Boolean
+)
+
+private class ReplyBoundaryState(startOffset: Int) {
+    var inCode = false
+    var previousNonBlank: String? = null
+    var stableBoundary = startOffset
+}
+
+private fun replySourceLines(raw: String, startOffset: Int): List<ReplySourceLine> {
+    val lines = mutableListOf<ReplySourceLine>()
+    var cursor = startOffset
+    while (cursor < raw.length) {
+        val newline = raw.indexOf('\n', cursor)
+        val end = if (newline >= 0) newline + 1 else raw.length
+        val contentEnd = replyContentEnd(raw, cursor, newline)
+        lines += ReplySourceLine(cursor, end, raw.substring(cursor, contentEnd), newline >= 0)
+        cursor = end
+    }
+    return lines
+}
+
+private fun replyContentEnd(raw: String, start: Int, newline: Int): Int = when {
+    newline < 0 -> raw.length
+    newline > start && raw[newline - 1] == '\r' -> newline - 1
+    else -> newline
+}
+
+private fun consumeReplyBoundaryLine(
+    state: ReplyBoundaryState,
+    line: ReplySourceLine,
+    nextLine: ReplySourceLine?
+) {
+    val trimmed = line.text.trim()
+    if (trimmed.startsWith("```")) {
+        consumeReplyFence(state, line)
+        return
+    }
+    if (state.inCode) return
+    if (trimmed.isNotBlank()) {
+        state.previousNonBlank = line.text
+        return
+    }
+    consumeBlankReplyLine(state, nextLine)
+}
+
+private fun consumeReplyFence(state: ReplyBoundaryState, line: ReplySourceLine) {
+    if (state.inCode) {
+        state.inCode = false
+        state.stableBoundary = line.end
+    } else {
+        // Everything before a complete opening-fence line is now immutable.
+        state.stableBoundary = maxOf(state.stableBoundary, line.start)
+        state.inCode = true
+    }
+    state.previousNonBlank = null
+}
+
+private fun consumeBlankReplyLine(state: ReplyBoundaryState, nextLine: ReplySourceLine?) {
+    val previous = state.previousNonBlank ?: return
+    if (nextLine == null) return
+    if (isListItemLine(previous) && isListItemLine(nextLine.text)) return
+    state.stableBoundary = maxOf(state.stableBoundary, nextLine.start)
+}
+
 /** Caches completed Markdown blocks while reparsing only the trailing streaming block. */
 class ReplyBlockCache {
     private var committedRaw = ""
@@ -110,50 +179,15 @@ class ReplyBlockCache {
     }
 
     private fun stableReplyBoundary(raw: String, startOffset: Int): Int {
-        data class Line(val start: Int, val end: Int, val text: String, val terminated: Boolean)
-        val lines = mutableListOf<Line>()
-        var cursor = startOffset
-        while (cursor < raw.length) {
-            val newline = raw.indexOf('\n', cursor)
-            val end = if (newline >= 0) newline + 1 else raw.length
-            val contentEnd = if (newline >= 0 && newline > cursor && raw[newline - 1] == '\r') newline - 1
-                else if (newline >= 0) newline else raw.length
-            lines += Line(cursor, end, raw.substring(cursor, contentEnd), newline >= 0)
-            cursor = end
-        }
-
+        val lines = replySourceLines(raw, startOffset)
         val nextNonBlankLines = nextNonBlankLines(lines) { it.text }
-        var inCode = false
-        var previousNonBlank: String? = null
-        var stableBoundary = startOffset
+        val state = ReplyBoundaryState(startOffset)
         for (index in lines.indices) {
             val line = lines[index]
             // The final unterminated line may still grow into a fence or list marker.
             if (!line.terminated) break
-            val trimmed = line.text.trim()
-            if (trimmed.startsWith("```")) {
-                if (inCode) {
-                    inCode = false
-                    stableBoundary = line.end
-                } else {
-                    // Everything before a complete opening-fence line is now immutable.
-                    stableBoundary = maxOf(stableBoundary, line.start)
-                    inCode = true
-                }
-                previousNonBlank = null
-                continue
-            }
-            if (inCode) continue
-            if (trimmed.isBlank()) {
-                val nextLine = nextNonBlankLines[index]
-                val previous = previousNonBlank
-                if (previous != null && nextLine != null && !(isListItemLine(previous) && isListItemLine(nextLine.text))) {
-                    stableBoundary = maxOf(stableBoundary, nextLine.start)
-                }
-            } else {
-                previousNonBlank = line.text
-            }
+            consumeReplyBoundaryLine(state, line, nextNonBlankLines[index])
         }
-        return stableBoundary.coerceAtMost(raw.length)
+        return state.stableBoundary.coerceAtMost(raw.length)
     }
 }
