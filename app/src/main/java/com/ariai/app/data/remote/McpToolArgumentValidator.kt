@@ -11,19 +11,13 @@ internal fun validateMcpToolArguments(schemaJson: String, arguments: JSONObject)
     val required = schema.optJSONArray("required") ?: JSONArray()
     require(required.length() <= 64 && properties.length() <= 64) { "MCP tool schema exceeds the supported size." }
     validateRequiredArguments(arguments, required)
-    val allowAdditional = schema.optBoolean("additionalProperties", true)
-    val keys = arguments.keys()
-    var checked = 0
-    while (keys.hasNext()) {
-        require(++checked <= 64) { "MCP tool has too many arguments." }
-        val name = keys.next()
-        val property = properties.optJSONObject(name)
-        if (property == null) {
-            require(allowAdditional) { "MCP tool received an unexpected argument." }
-        } else {
-            validateMcpJsonValue(arguments.opt(name), property, 0)
-        }
-    }
+    validateObjectEntries(
+        value = arguments,
+        properties = properties,
+        allowAdditional = schema.optBoolean("additionalProperties", true),
+        childDepth = 0,
+        tooManyArgumentsMessage = "MCP tool has too many arguments."
+    )
 }
 
 private fun validateRequiredArguments(value: JSONObject, required: JSONArray) {
@@ -43,10 +37,12 @@ private fun validateMcpJsonValue(value: Any?, schema: JSONObject, depth: Int) {
     }
     val expectedType = schema.optString("type")
     require(mcpTypeMatches(value, expectedType)) { "MCP tool argument has an invalid type." }
-    validateStringValue(value, schema)
-    validateNumberValue(value, schema)
-    validateObjectValue(value, schema, depth)
-    validateArrayValue(value, schema, depth)
+    when (value) {
+        is String -> validateStringValue(value, schema)
+        is Number -> validateNumberValue(value, schema)
+        is JSONObject -> validateObjectValue(value, schema, depth)
+        is JSONArray -> validateArrayValue(value, schema, depth)
+    }
 }
 
 private fun mcpTypeMatches(value: Any?, expectedType: String): Boolean = when (expectedType) {
@@ -61,8 +57,7 @@ private fun mcpTypeMatches(value: Any?, expectedType: String): Boolean = when (e
     else -> false
 }
 
-private fun validateStringValue(value: Any?, schema: JSONObject) {
-    if (value !is String) return
+private fun validateStringValue(value: String, schema: JSONObject) {
     require(value.length <= schema.optInt("maxLength", 4_000).coerceIn(0, 4_000)) {
         "MCP tool text argument is too long."
     }
@@ -71,8 +66,7 @@ private fun validateStringValue(value: Any?, schema: JSONObject) {
     }
 }
 
-private fun validateNumberValue(value: Any?, schema: JSONObject) {
-    if (value !is Number) return
+private fun validateNumberValue(value: Number, schema: JSONObject) {
     val number = value.toDouble()
     if (schema.has("minimum")) require(number >= schema.optDouble("minimum")) {
         "MCP tool number is below its minimum."
@@ -82,26 +76,42 @@ private fun validateNumberValue(value: Any?, schema: JSONObject) {
     }
 }
 
-private fun validateObjectValue(value: Any?, schema: JSONObject, depth: Int) {
-    if (value !is JSONObject) return
+private fun validateObjectValue(value: JSONObject, schema: JSONObject, depth: Int) {
     val properties = schema.optJSONObject("properties") ?: JSONObject()
     val required = schema.optJSONArray("required") ?: JSONArray()
     require(properties.length() <= 64 && required.length() <= 64) { "MCP tool schema exceeds the supported size." }
     validateRequiredArguments(value, required)
-    val allowAdditional = schema.optBoolean("additionalProperties", true)
+    validateObjectEntries(
+        value = value,
+        properties = properties,
+        allowAdditional = schema.optBoolean("additionalProperties", true),
+        childDepth = depth + 1,
+        tooManyArgumentsMessage = "MCP tool has too many nested arguments."
+    )
+}
+
+private fun validateObjectEntries(
+    value: JSONObject,
+    properties: JSONObject,
+    allowAdditional: Boolean,
+    childDepth: Int,
+    tooManyArgumentsMessage: String
+) {
     val keys = value.keys()
     var checked = 0
     while (keys.hasNext()) {
-        require(++checked <= 64) { "MCP tool has too many nested arguments." }
+        require(++checked <= 64) { tooManyArgumentsMessage }
         val name = keys.next()
         val child = properties.optJSONObject(name)
-        if (child == null) require(allowAdditional) { "MCP tool received an unexpected argument." }
-        else validateMcpJsonValue(value.opt(name), child, depth + 1)
+        if (child == null) {
+            require(allowAdditional) { "MCP tool received an unexpected argument." }
+        } else {
+            validateMcpJsonValue(value.opt(name), child, childDepth)
+        }
     }
 }
 
-private fun validateArrayValue(value: Any?, schema: JSONObject, depth: Int) {
-    if (value !is JSONArray) return
+private fun validateArrayValue(value: JSONArray, schema: JSONObject, depth: Int) {
     require(value.length() <= schema.optInt("maxItems", 64).coerceIn(0, 64)) { "MCP tool array is too large." }
     val itemSchema = schema.optJSONObject("items") ?: return
     for (index in 0 until value.length()) validateMcpJsonValue(value.opt(index), itemSchema, depth + 1)
