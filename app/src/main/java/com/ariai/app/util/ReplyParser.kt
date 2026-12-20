@@ -38,49 +38,74 @@ private fun <T> nextNonBlankLines(lines: List<T>, text: (T) -> String): List<T?>
     return result
 }
 
-/** Splits a reply into text paragraphs and fenced code blocks. */
-fun splitReply(raw: String): List<ReplyPart> {
-    val parts = mutableListOf<ReplyPart>()
-    val text = StringBuilder()
-    val code = StringBuilder()
-    val sourceLines = raw.lines()
-    val nextNonBlankLines = nextNonBlankLines(sourceLines) { it }
-    var lastTextLine = ""
-    var inCode = false
-    var language = ""
-    fun flushText() {
+private class ReplySplitState {
+    private val parts = mutableListOf<ReplyPart>()
+    private val text = StringBuilder()
+    private val code = StringBuilder()
+    private var lastTextLine = ""
+    private var inCode = false
+    private var language = ""
+
+    fun consume(line: String, nextLine: String) {
+        val trimmed = line.trim()
+        when {
+            trimmed.startsWith("```") -> consumeFence(trimmed)
+            inCode -> code.append(line).append('\n')
+            trimmed.isEmpty() -> consumeBlankLine(nextLine)
+            else -> appendTextLine(line)
+        }
+    }
+
+    fun finish(): List<ReplyPart> {
+        if (inCode) {
+            parts.add(ReplyPart.Code(language, code.toString().trimEnd('\n'), complete = false))
+        } else {
+            flushText()
+        }
+        return parts
+    }
+
+    private fun consumeFence(trimmed: String) {
+        if (inCode) {
+            parts.add(ReplyPart.Code(language, code.toString().trimEnd('\n'), complete = true))
+            code.clear()
+            inCode = false
+        } else {
+            flushText()
+            inCode = true
+            language = trimmed.removePrefix("```").trim()
+        }
+    }
+
+    private fun consumeBlankLine(nextLine: String) {
+        if (!(isListItemLine(lastTextLine) && isListItemLine(nextLine))) {
+            // Keep separate list items in one tight block, but split real paragraphs into
+            // compact blocks so a Markdown blank line never becomes a blank text line.
+            flushText()
+        }
+    }
+
+    private fun appendTextLine(line: String) {
+        text.append(line).append('\n')
+        lastTextLine = line
+    }
+
+    private fun flushText() {
         if (text.isNotBlank()) parts.add(ReplyPart.Text(text.toString()))
         text.clear()
         lastTextLine = ""
     }
+}
+
+/** Splits a reply into text paragraphs and fenced code blocks. */
+fun splitReply(raw: String): List<ReplyPart> {
+    val state = ReplySplitState()
+    val sourceLines = raw.lines()
+    val nextNonBlankLines = nextNonBlankLines(sourceLines) { it }
     for ((index, line) in sourceLines.withIndex()) {
-        val trimmed = line.trim()
-        if (trimmed.startsWith("```")) {
-            if (inCode) {
-                parts.add(ReplyPart.Code(language, code.toString().trimEnd('\n'), complete = true))
-                code.clear()
-                inCode = false
-            } else {
-                flushText()
-                inCode = true
-                language = trimmed.removePrefix("```").trim()
-            }
-        } else if (inCode) {
-            code.append(line).append('\n')
-        } else if (trimmed.isEmpty()) {
-            val nextLine = nextNonBlankLines[index].orEmpty()
-            if (!(isListItemLine(lastTextLine) && isListItemLine(nextLine))) {
-                // Keep separate list items in one tight block, but split real paragraphs into
-                // compact blocks so a Markdown blank line never becomes a blank text line.
-                flushText()
-            }
-        } else {
-            text.append(line).append('\n')
-            lastTextLine = line
-        }
+        state.consume(line, nextNonBlankLines[index].orEmpty())
     }
-    if (inCode) parts.add(ReplyPart.Code(language, code.toString().trimEnd('\n'), complete = false)) else flushText()
-    return parts
+    return state.finish()
 }
 
 private data class ReplySourceLine(
