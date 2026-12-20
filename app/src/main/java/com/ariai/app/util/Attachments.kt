@@ -18,7 +18,6 @@ import com.ariai.app.util.tx
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
-import java.io.Writer
 import java.util.zip.ZipInputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -78,14 +77,7 @@ private fun readAsTextIfPossible(
     val binaryMessage = tx("This file is binary and cannot be read as text. Choose an image, video, audio, PDF, DOCX, or text file.")
     if (head.any { it == 0.toByte() }) return ReadResult.Error(binaryMessage)
     val text = resolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { reader ->
-        val result = StringBuilder()
-        val buffer = CharArray(4096)
-        while (result.length < MAX_TEXT_CHARS) {
-            val count = reader.read(buffer, 0, minOf(buffer.size, MAX_TEXT_CHARS - result.length))
-            if (count < 0) break
-            result.append(buffer, 0, count)
-        }
-        result.toString()
+        reader.readTextBounded(MAX_TEXT_CHARS)
     } ?: return ReadResult.Error(tx("Could not open this file."))
     // Replacement characters mean the bytes were not UTF-8 text.
     if (text.isNotEmpty() && text.count { it == '\uFFFD' } * 50 > text.length) return ReadResult.Error(binaryMessage)
@@ -150,14 +142,7 @@ private fun readAttachmentOnIo(context: Context, uri: Uri, extractedDocumentText
             mime.startsWith("text/") || mime == "application/json" ||
                 name.substringAfterLast('.', "").lowercase() in TEXT_EXTENSIONS -> {
                 val text = resolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
-                    val result = StringBuilder()
-                    val buffer = CharArray(4096)
-                    while (result.length < MAX_TEXT_CHARS) {
-                        val count = reader.read(buffer, 0, minOf(buffer.size, MAX_TEXT_CHARS - result.length))
-                        if (count < 0) break
-                        result.append(buffer, 0, count)
-                    }
-                    result.toString()
+                    reader.readTextBounded(MAX_TEXT_CHARS)
                 } ?: return ReadResult.Error(tx("Could not open this file."))
                 ReadResult.Ok(
                     Attachment(
@@ -173,17 +158,7 @@ private fun readAttachmentOnIo(context: Context, uri: Uri, extractedDocumentText
                 val size = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
                 if (size > MAX_AUDIO_BYTES) return ReadResult.Error(tx("Audio is larger than 15 MB"))
                 val bytes = resolver.openInputStream(uri)?.use { input ->
-                    val output = ByteArrayOutputStream()
-                    val buffer = ByteArray(8192)
-                    var total = 0L
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        total += count
-                        if (total > MAX_AUDIO_BYTES) return ReadResult.Error(tx("Audio is larger than 15 MB"))
-                        output.write(buffer, 0, count)
-                    }
-                    output.toByteArray()
+                    readBytesBounded(input, MAX_AUDIO_BYTES, "Audio is larger than 15 MB")
                 } ?: return ReadResult.Error(tx("Could not open this file."))
                 ReadResult.Ok(
                     Attachment(
@@ -198,17 +173,7 @@ private fun readAttachmentOnIo(context: Context, uri: Uri, extractedDocumentText
                 val size = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
                 if (size > MAX_VIDEO_BYTES) return ReadResult.Error(tx("Video is larger than 12 MB"))
                 val bytes = resolver.openInputStream(uri)?.use { input ->
-                    val output = ByteArrayOutputStream()
-                    val buffer = ByteArray(8192)
-                    var total = 0L
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        total += count
-                        if (total > MAX_VIDEO_BYTES) return ReadResult.Error(tx("Video is larger than 12 MB"))
-                        output.write(buffer, 0, count)
-                    }
-                    output.toByteArray()
+                    readBytesBounded(input, MAX_VIDEO_BYTES, "Video is larger than 12 MB")
                 } ?: return ReadResult.Error(tx("Could not open this file."))
                 if (bytes.size > MAX_VIDEO_BYTES) return ReadResult.Error(tx("Video is larger than 12 MB"))
                 ReadResult.Ok(
@@ -230,8 +195,6 @@ private fun readAttachmentOnIo(context: Context, uri: Uri, extractedDocumentText
         ReadResult.Error(tx("Could not read this file."))
     }
 }
-
-private class AttachmentReadException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 internal fun extractPdfText(context: Context, uri: Uri): String {
     val temp = File.createTempFile("ariai-pdf-", ".pdf", context.cacheDir)
@@ -535,49 +498,6 @@ internal fun extractDocxText(
     val extracted = text.toString().trim()
     if (extracted.isBlank()) throw AttachmentReadException("No text was found in this DOCX document.")
     return if (truncated) extracted + TRUNCATION_NOTICE else extracted
-}
-
-private fun readZipEntryBounded(input: InputStream, maxBytes: Int, message: String): ByteArray {
-    val output = ByteArrayOutputStream()
-    val buffer = ByteArray(8192)
-    var total = 0
-    while (true) {
-        val count = input.read(buffer)
-        if (count < 0) break
-        total += count
-        if (total > maxBytes) throw AttachmentReadException(message)
-        output.write(buffer, 0, count)
-    }
-    return output.toByteArray()
-}
-
-private fun copyBounded(input: InputStream, output: java.io.OutputStream, maxBytes: Long, message: String) {
-    val buffer = ByteArray(8192)
-    var total = 0L
-    while (true) {
-        val count = input.read(buffer)
-        if (count < 0) break
-        total += count
-        if (total > maxBytes) throw AttachmentReadException(message)
-        output.write(buffer, 0, count)
-    }
-}
-
-private class LimitedTextWriter(private val maxChars: Int) : Writer() {
-    private val result = StringBuilder()
-    var wasTruncated: Boolean = false
-        private set
-
-    override fun write(chars: CharArray, offset: Int, length: Int) {
-        val remaining = (maxChars - result.length).coerceAtLeast(0)
-        val accepted = minOf(length, remaining)
-        if (accepted > 0) result.append(chars, offset, accepted)
-        if (accepted < length) wasTruncated = true
-    }
-
-    override fun flush() = Unit
-    override fun close() = Unit
-    fun value(): String = result.toString()
 }
 
 /** Wraps a bitmap from the camera preview as an image attachment. */
