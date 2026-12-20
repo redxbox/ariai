@@ -775,28 +775,12 @@ class AnalysisExporter:
         )
 
 
-def build_markdown_report(
-    *,
+def _report_header(
     analysis: Json,
-    files: Json | None,
-    counts: dict[str, int],
+    scope_preflight: Json,
     unavailable: list[dict[str, Any]],
-    component_index: list[dict[str, Any]],
-    scope_preflight: Json = None,
-    pagination: dict[str, dict[str, Any]] | None = None,
-) -> str:
-    """Build a concise index; the JSON files remain the authoritative full export."""
-
-    analysis = analysis if isinstance(analysis, dict) else {}
-    metrics = analysis.get("high_level_metrics") or {}
-    summary = analysis.get("summary") or {}
-    pagination = pagination or {}
-    incomplete_pagination = [
-        item
-        for item in pagination.values()
-        if not item.get("complete", False)
-        or item.get("exported_page_count") != item.get("max_pages")
-    ]
+    incomplete_pagination: list[dict[str, Any]],
+) -> list[str]:
     lines = [
         f"# CodeScene full analysis: {analysis.get('name') or analysis.get('id')}",
         "",
@@ -841,8 +825,12 @@ def build_markdown_report(
                 "",
             ]
         )
+    return lines
 
-    lines.extend(["## High-level metrics", "", "| Metric | Value |", "|---|---:|"])
+
+def _report_metrics(analysis: Json) -> list[str]:
+    metrics = analysis.get("high_level_metrics") or {}
+    lines = ["## High-level metrics", "", "| Metric | Value |", "|---|---:|"]
     metric_labels = {
         "code_health_weighted_average_current": "Average Code Health",
         "hotspots_code_health_now_weighted_average": "Hotspot Code Health",
@@ -858,8 +846,11 @@ def build_markdown_report(
     for key, label in (("overall_coverage", "Overall coverage"), ("hotspot_coverage", "Hotspot coverage")):
         if key in coverage:
             lines.append(f"| {label} | {markdown_value(coverage[key])} |")
+    return lines
 
-    lines.extend(["", "## Exported record counts", "", "| Record | Count |", "|---|---:|"])
+
+def _report_counts(counts: dict[str, int], summary: Json) -> list[str]:
+    lines = ["", "## Exported record counts", "", "| Record | Count |", "|---|---:|"]
     for key in (
         "files",
         "components",
@@ -875,94 +866,108 @@ def build_markdown_report(
     for key in ("commits", "entities", "change_entities", "authors_count", "active_authors_count"):
         if key in summary:
             lines.append(f"| Analysis summary: {key} | {markdown_value(summary[key])} |")
+    return lines
 
-    if pagination:
-        lines.extend(
-            [
-                "",
-                "## Paginated exports",
-                "",
-                "| Output | Pages exported | Max pages | Records | Status |",
-                "|---|---:|---:|---:|---|",
-            ]
+
+def _report_pagination(pagination: dict[str, dict[str, Any]]) -> list[str]:
+    if not pagination:
+        return []
+    lines = [
+        "",
+        "## Paginated exports",
+        "",
+        "| Output | Pages exported | Max pages | Records | Status |",
+        "|---|---:|---:|---:|---|",
+    ]
+    for output, item in sorted(pagination.items()):
+        complete = item.get("complete", False) and item.get("exported_page_count") == item.get("max_pages")
+        status = "complete" if complete else "INCOMPLETE"
+        lines.append(
+            f"| `{markdown_text(output)}` "
+            f"| {markdown_value(item.get('exported_page_count'))} "
+            f"| {markdown_value(item.get('max_pages'))} "
+            f"| {markdown_value(item.get('record_count'))} "
+            f"| {status} |"
         )
-        for output, item in sorted(pagination.items()):
-            complete = item.get("complete", False) and item.get("exported_page_count") == item.get("max_pages")
-            status = "complete" if complete else "INCOMPLETE"
-            lines.append(
-                f"| `{markdown_text(output)}` "
-                f"| {markdown_value(item.get('exported_page_count'))} "
-                f"| {markdown_value(item.get('max_pages'))} "
-                f"| {markdown_value(item.get('record_count'))} "
-                f"| {status} |"
-            )
+    return lines
 
+
+def _report_revisions(analysis: Json) -> list[str]:
     revisions = analysis.get("analysis_repo_revisions") or []
-    if revisions:
-        lines.extend(["", "## Analyzed revisions", "", "| Repository | Revision |", "|---|---|"])
-        for revision in revisions:
-            if isinstance(revision, dict):
-                lines.append(
-                    f"| {markdown_text(revision.get('repo'))} | `{markdown_text(revision.get('revision'))}` |"
-                )
+    if not revisions:
+        return []
+    lines = ["", "## Analyzed revisions", "", "| Repository | Revision |", "|---|---|"]
+    for revision in revisions:
+        if isinstance(revision, dict):
+            lines.append(
+                f"| {markdown_text(revision.get('repo'))} | `{markdown_text(revision.get('revision'))}` |"
+            )
+    return lines
 
+
+def _report_file_summary(analysis: Json) -> list[str]:
     file_summary = analysis.get("file_summary") or []
-    if file_summary:
-        lines.extend(
-            [
-                "",
-                "## Files by language",
-                "",
-                "| Language | Files | Code | Blank | Comment |",
-                "|---|---:|---:|---:|---:|",
-            ]
-        )
-        for item in file_summary:
-            if isinstance(item, dict):
-                lines.append(
-                    "| "
-                    + " | ".join(
-                        markdown_value(item.get(key))
-                        for key in ("language", "number_of_files", "code", "blank", "comment")
-                    )
-                    + " |"
+    if not file_summary:
+        return []
+    lines = [
+        "",
+        "## Files by language",
+        "",
+        "| Language | Files | Code | Blank | Comment |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for item in file_summary:
+        if isinstance(item, dict):
+            lines.append(
+                "| "
+                + " | ".join(
+                    markdown_value(item.get(key))
+                    for key in ("language", "number_of_files", "code", "blank", "comment")
                 )
+                + " |"
+            )
+    return lines
 
+
+def _file_health_score(item: Json) -> float | None:
+    if not isinstance(item, dict):
+        return None
+    health = item.get("code_health") or {}
+    return numeric(health.get("current_score")) if isinstance(health, dict) else None
+
+
+def _report_file_health(files: Json | None) -> list[str]:
     file_items = files.get("files", []) if isinstance(files, dict) else []
-
-    def health_score(item: Json) -> float | None:
-        if not isinstance(item, dict):
-            return None
-        health = item.get("code_health") or {}
-        return numeric(health.get("current_score")) if isinstance(health, dict) else None
-
-    scored_files = [item for item in file_items if health_score(item) is not None]
+    scored_files = [item for item in file_items if _file_health_score(item) is not None]
     scored_files.sort(
         key=lambda item: (
-            health_score(item),
+            _file_health_score(item),
             -numeric(item.get("change_frequency")) if numeric(item.get("change_frequency")) is not None else 0,
         )
     )
-    if scored_files:
-        lines.extend(
-            [
-                "",
-                "## Lowest current Code Health scores (up to 25)",
-                "",
-                "| File | Health | LOC | Defects | Change frequency |",
-                "|---|---:|---:|---:|---:|",
-            ]
+    if not scored_files:
+        return []
+    lines = [
+        "",
+        "## Lowest current Code Health scores (up to 25)",
+        "",
+        "| File | Health | LOC | Defects | Change frequency |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for item in scored_files[:25]:
+        health = item.get("code_health") or {}
+        lines.append(
+            f"| `{markdown_text(item.get('path') or item.get('name'))}` "
+            f"| {markdown_value(health.get('current_score'))} "
+            f"| {markdown_value(item.get('lines_of_code'))} "
+            f"| {markdown_value(item.get('number_of_defects'))} "
+            f"| {markdown_value(item.get('change_frequency'))} |"
         )
-        for item in scored_files[:25]:
-            health = item.get("code_health") or {}
-            lines.append(
-                f"| `{markdown_text(item.get('path') or item.get('name'))}` "
-                f"| {markdown_value(health.get('current_score'))} "
-                f"| {markdown_value(item.get('lines_of_code'))} "
-                f"| {markdown_value(item.get('number_of_defects'))} "
-                f"| {markdown_value(item.get('change_frequency'))} |"
-            )
+    return lines
 
+
+def _report_violations(files: Json | None) -> list[str]:
+    file_items = files.get("files", []) if isinstance(files, dict) else []
     violations: Counter[str] = Counter()
     for item in file_items:
         if not isinstance(item, dict):
@@ -976,47 +981,88 @@ def build_markdown_report(
             except (TypeError, ValueError):
                 amount = 1
             violations[name] += amount
-    if violations:
-        lines.extend(["", "## Code Health rule violations", "", "| Rule | Count |", "|---|---:|"])
-        for name, count in violations.most_common(30):
-            lines.append(f"| {markdown_text(name)} | {count} |")
+    if not violations:
+        return []
+    lines = ["", "## Code Health rule violations", "", "| Rule | Count |", "|---|---:|"]
+    for name, count in violations.most_common(30):
+        lines.append(f"| {markdown_text(name)} | {count} |")
+    return lines
 
-    if component_index:
-        lines.extend(
-            [
-                "",
-                "## Architectural components",
-                "",
-                "| Component | Status | Files |",
-                "|---|---|---:|",
-            ]
+
+def _report_components(component_index: list[dict[str, Any]]) -> list[str]:
+    if not component_index:
+        return []
+    lines = [
+        "",
+        "## Architectural components",
+        "",
+        "| Component | Status | Files |",
+        "|---|---|---:|",
+    ]
+    for component in component_index:
+        lines.append(
+            f"| {markdown_text(component.get('name'))} "
+            f"| {markdown_text(component.get('status'))} "
+            f"| {markdown_value(component.get('file_count'))} |"
         )
-        for component in component_index:
-            lines.append(
-                f"| {markdown_text(component.get('name'))} "
-                f"| {markdown_text(component.get('status'))} "
-                f"| {markdown_value(component.get('file_count'))} |"
-            )
+    return lines
 
-    if unavailable:
-        lines.extend(["", "## Unavailable endpoints", ""])
-        for item in unavailable:
-            status = item.get("http_status") or item.get("error_type") or "error"
-            lines.append(f"- `{markdown_text(item.get('endpoint'))}` — {markdown_text(status)}")
 
-    lines.extend(
-        [
-            "",
-            "## Full data",
-            "",
-            "Start with `analysis.json`, `files.json`, `components.json`, and the other JSON files.",
-            "`export-manifest.json` lists every artifact file, its SHA-256 hash, record counts,",
-            "and any endpoint that could not be exported. No access token is written to this artifact.",
-            "",
-        ]
+def _report_unavailable(unavailable: list[dict[str, Any]]) -> list[str]:
+    if not unavailable:
+        return []
+    lines = ["", "## Unavailable endpoints", ""]
+    for item in unavailable:
+        status = item.get("http_status") or item.get("error_type") or "error"
+        lines.append(f"- `{markdown_text(item.get('endpoint'))}` — {markdown_text(status)}")
+    return lines
+
+
+def _report_footer() -> list[str]:
+    return [
+        "",
+        "## Full data",
+        "",
+        "Start with `analysis.json`, `files.json`, `components.json`, and the other JSON files.",
+        "`export-manifest.json` lists every artifact file, its SHA-256 hash, record counts,",
+        "and any endpoint that could not be exported. No access token is written to this artifact.",
+        "",
+    ]
+
+
+def build_markdown_report(
+    *,
+    analysis: Json,
+    files: Json | None,
+    counts: dict[str, int],
+    unavailable: list[dict[str, Any]],
+    component_index: list[dict[str, Any]],
+    scope_preflight: Json = None,
+    pagination: dict[str, dict[str, Any]] | None = None,
+) -> str:
+    """Build a concise index; the JSON files remain the authoritative full export."""
+    analysis = analysis if isinstance(analysis, dict) else {}
+    pagination = pagination or {}
+    incomplete_pagination = [
+        item
+        for item in pagination.values()
+        if not item.get("complete", False)
+        or item.get("exported_page_count") != item.get("max_pages")
+    ]
+    sections = (
+        _report_header(analysis, scope_preflight, unavailable, incomplete_pagination),
+        _report_metrics(analysis),
+        _report_counts(counts, analysis.get("summary") or {}),
+        _report_pagination(pagination),
+        _report_revisions(analysis),
+        _report_file_summary(analysis),
+        _report_file_health(files),
+        _report_violations(files),
+        _report_components(component_index),
+        _report_unavailable(unavailable),
+        _report_footer(),
     )
-    return "\n".join(lines)
-
+    return "\n".join(line for section in sections for line in section)
 
 def numeric(value: Json) -> float | None:
     if isinstance(value, bool) or value is None:
