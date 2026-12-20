@@ -396,6 +396,101 @@ def wait_for_new_analysis(
         sleep(poll_interval)
 
 
+class _PagedExportState:
+    """Mutable state for one bounded paginated export."""
+
+    def __init__(
+        self,
+        client: CodeSceneClient,
+        endpoint: str,
+        key: str,
+        query: dict[str, Any] | None,
+        pagination: dict[str, Any],
+    ) -> None:
+        self.client = client
+        self.endpoint = endpoint
+        self.key = key
+        self.query = query
+        self.pagination = pagination
+        self.items: list[Json] = []
+        self.first_page: dict[str, Any] = {}
+        self.page = 1
+        self.max_pages = 1
+
+    def collect(self) -> None:
+        while True:
+            data = self._request_page()
+            self._accept_page(data)
+            if self.page >= self.max_pages:
+                break
+            self._require_nonempty_page(data)
+            self._advance_page()
+
+    def _request_page(self) -> dict[str, Any]:
+        # Copy the original query for every request; in particular,
+        # refactoring_targets=true must also be sent on page 2+.
+        page_query = dict(self.query or {})
+        page_query["page"] = self.page
+        response = self.client.request("GET", self.endpoint, query=page_query)
+        data = response.data
+        if not isinstance(data, dict) or not isinstance(data.get(self.key), list):
+            raise CodeSceneError(
+                f"{self.endpoint} page {self.page} did not return an object containing a '{self.key}' array"
+            )
+        return data
+
+    def _accept_page(self, data: dict[str, Any]) -> None:
+        self._validate_page_number(data)
+        if self.page == 1:
+            self.first_page = data
+        self.items.extend(data[self.key])
+        self.pagination["record_count"] = len(self.items)
+        self._update_max_pages(data)
+        self.pagination.update(
+            {
+                "exported_page_count": self.page,
+                "max_pages": self.max_pages,
+            }
+        )
+        print(f"Exported {self.endpoint} page {self.page}/{self.max_pages}", flush=True)
+
+    def _validate_page_number(self, data: dict[str, Any]) -> None:
+        if data.get("page") is None:
+            return
+        try:
+            returned_page = int(data["page"])
+        except (TypeError, ValueError) as error:
+            raise CodeSceneError(
+                f"{self.endpoint} page {self.page} returned an invalid page value"
+            ) from error
+        if returned_page != self.page:
+            raise CodeSceneError(
+                f"{self.endpoint} returned page {returned_page} when page {self.page} was requested"
+            )
+
+    def _update_max_pages(self, data: dict[str, Any]) -> None:
+        try:
+            # Retain the largest advertised page count. A later page
+            # must not be able to shorten an already-known export.
+            reported_max_pages = max(1, int(data.get("max_pages", self.max_pages)))
+            self.max_pages = max(self.max_pages, reported_max_pages)
+        except (TypeError, ValueError) as error:
+            raise CodeSceneError(
+                f"{self.endpoint} page {self.page} returned an invalid max_pages value"
+            ) from error
+
+    def _require_nonempty_page(self, data: dict[str, Any]) -> None:
+        if not data[self.key]:
+            raise CodeSceneError(
+                f"{self.endpoint} returned an empty page {self.page} before max_pages={self.max_pages}"
+            )
+
+    def _advance_page(self) -> None:
+        self.page += 1
+        if self.page > 10000:
+            raise CodeSceneError(f"{self.endpoint} exceeded the 10000-page safety limit")
+
+
 class AnalysisExporter:
     def __init__(
         self,
@@ -479,62 +574,9 @@ class AnalysisExporter:
             "complete": False,
         }
         self.pagination[output_path] = pagination
-        items: list[Json] = []
-        first_page: dict[str, Any] = {}
-        page = 1
-        max_pages = 1
+        state = _PagedExportState(self.client, endpoint, key, query, pagination)
         try:
-            while True:
-                # Copy the original query for every request; in particular,
-                # refactoring_targets=true must also be sent on page 2+.
-                page_query = dict(query or {})
-                page_query["page"] = page
-                response = self.client.request("GET", endpoint, query=page_query)
-                data = response.data
-                if not isinstance(data, dict) or not isinstance(data.get(key), list):
-                    raise CodeSceneError(
-                        f"{endpoint} page {page} did not return an object containing a '{key}' array"
-                    )
-                if data.get("page") is not None:
-                    try:
-                        returned_page = int(data["page"])
-                    except (TypeError, ValueError) as error:
-                        raise CodeSceneError(
-                            f"{endpoint} page {page} returned an invalid page value"
-                        ) from error
-                    if returned_page != page:
-                        raise CodeSceneError(
-                            f"{endpoint} returned page {returned_page} when page {page} was requested"
-                        )
-                if page == 1:
-                    first_page = data
-                items.extend(data[key])
-                pagination["record_count"] = len(items)
-                try:
-                    # Retain the largest advertised page count. A later page
-                    # must not be able to shorten an already-known export.
-                    reported_max_pages = max(1, int(data.get("max_pages", max_pages)))
-                    max_pages = max(max_pages, reported_max_pages)
-                except (TypeError, ValueError) as error:
-                    raise CodeSceneError(
-                        f"{endpoint} page {page} returned an invalid max_pages value"
-                    ) from error
-                pagination.update(
-                    {
-                        "exported_page_count": page,
-                        "max_pages": max_pages,
-                    }
-                )
-                print(f"Exported {endpoint} page {page}/{max_pages}", flush=True)
-                if page >= max_pages:
-                    break
-                if not data[key]:
-                    raise CodeSceneError(
-                        f"{endpoint} returned an empty page {page} before max_pages={max_pages}"
-                    )
-                page += 1
-                if page > 10000:
-                    raise CodeSceneError(f"{endpoint} exceeded the 10000-page safety limit")
+            state.collect()
         except CodeSceneError as error:
             # Keep the partial page state even when no partial JSON file is
             # written. The manifest must never describe this as complete.
@@ -546,18 +588,25 @@ class AnalysisExporter:
                 error_endpoint += "?" + urllib.parse.urlencode(query)
             self._record_unavailable(error_endpoint, error)
             return None
+        return self._write_paged_export(state, relative_output, output_path)
 
+    def _write_paged_export(
+        self,
+        state: _PagedExportState,
+        relative_output: str,
+        output_path: str,
+    ) -> Json:
         combined = {
             key_name: value
-            for key_name, value in first_page.items()
-            if key_name not in {"page", "max_pages", key}
+            for key_name, value in state.first_page.items()
+            if key_name not in {"page", "max_pages", state.key}
         }
         combined.update(
             {
                 "page": 1,
-                "max_pages": max_pages,
-                "exported_page_count": page,
-                key: items,
+                "max_pages": state.max_pages,
+                "exported_page_count": state.page,
+                state.key: state.items,
             }
         )
         write_json(self.output_dir / relative_output, combined)
@@ -565,10 +614,10 @@ class AnalysisExporter:
         # debt endpoints return `result`, but need independent count entries;
         # retaining nested directories also keeps component outputs distinct.
         count_key = Path(relative_output).with_suffix("").as_posix()
-        self.counts[count_key] = len(items)
+        self.counts[count_key] = len(state.items)
         # Normally the loop ends at page == max_pages. Keep the equality
         # check explicit so inconsistent API metadata cannot be called complete.
-        pagination["complete"] = page == max_pages
+        state.pagination["complete"] = state.page == state.max_pages
         return combined
 
     def run(self) -> tuple[Json, Json | None]:
