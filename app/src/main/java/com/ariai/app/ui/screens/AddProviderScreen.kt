@@ -820,65 +820,6 @@ private fun KeyValueEditor(items: List<Pair<String, String>>, onChange: (List<Pa
     }
 }
 
-/** Replaces fetched models while retaining per-model settings and explicit custom capabilities. */
-internal fun mergeFetched(current: List<AIModel>, fetched: List<AIModel>): List<AIModel> {
-    val byId = current.associateBy { it.id }
-    val fromApi = fetched.map { fresh ->
-        val old = byId[fresh.id] ?: return@map fresh
-        if (old.isCustom) {
-            // A manually added model may intentionally override incomplete API modality metadata.
-            fresh.copy(
-                displayName = old.displayName,
-                supportsVision = old.supportsVision || fresh.supportsVision,
-                supportsFunctionCalling = old.supportsFunctionCalling || fresh.supportsFunctionCalling,
-                supportsImageGen = old.supportsImageGen || fresh.supportsImageGen,
-                isCustom = true,
-                builtInTools = old.builtInTools,
-                headers = old.headers,
-                customBody = old.customBody,
-                outputsText = old.outputsText && fresh.outputsText,
-                enabled = old.enabled,
-                supportsReasoning = old.supportsReasoning,
-                useResponseApi = old.useResponseApi,
-                includeHistoryReasoning = old.includeHistoryReasoning
-            )
-        } else if (old.capabilityOverridden) {
-            // The user set these by hand, so the refreshed API data must not undo them.
-            fresh.copy(
-                builtInTools = old.builtInTools,
-                headers = old.headers,
-                customBody = old.customBody,
-                supportsVision = old.supportsVision,
-                supportsFunctionCalling = old.supportsFunctionCalling,
-                supportsImageGen = old.supportsImageGen,
-                supportsVideoGen = old.supportsVideoGen,
-                supportsAudioGen = old.supportsAudioGen,
-                outputsText = old.outputsText,
-                supportsAudioInput = old.supportsAudioInput,
-                supportsVideoInput = old.supportsVideoInput,
-                supportsReasoning = old.supportsReasoning,
-                useResponseApi = old.useResponseApi,
-                includeHistoryReasoning = old.includeHistoryReasoning,
-                enabled = old.enabled,
-                capabilityOverridden = true
-            )
-        } else {
-            // Capability flags come from the fresh fetch; only request customization is retained.
-            fresh.copy(
-                builtInTools = old.builtInTools,
-                headers = old.headers,
-                customBody = old.customBody,
-                enabled = old.enabled,
-                supportsReasoning = old.supportsReasoning,
-                useResponseApi = old.useResponseApi,
-                includeHistoryReasoning = old.includeHistoryReasoning
-            )
-        }
-    }
-    val customOnly = current.filter { it.isCustom && fetched.none { fresh -> fresh.id == it.id } }
-    return fromApi + customOnly
-}
-
 private fun isValidJsonObject(text: String): Boolean =
     text.isBlank() || runCatching { org.json.JSONObject(text) }.isSuccess
 

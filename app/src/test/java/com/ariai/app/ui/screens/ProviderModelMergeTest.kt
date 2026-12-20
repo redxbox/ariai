@@ -38,6 +38,49 @@ class ProviderModelMergeTest {
     }
 
     @Test
+    fun userSettingsSurviveEveryRefreshBranch() {
+        val base = AIModel(
+            id = "provider-model",
+            displayName = "Current name",
+            providerId = "provider",
+            builtInTools = listOf("google_search"),
+            headers = mapOf("x-model" to "custom"),
+            customBody = "{\"temperature\":0.2}",
+            enabled = false,
+            supportsReasoning = false,
+            useResponseApi = true,
+            includeHistoryReasoning = true
+        )
+        val fresh = AIModel(id = "provider-model", displayName = "Fresh name", providerId = "provider")
+        val currentModels = listOf(
+            base,
+            base.copy(isCustom = true),
+            base.copy(capabilityOverridden = true)
+        )
+
+        currentModels.forEach { current ->
+            val merged = mergeFetched(listOf(current), listOf(fresh)).single()
+            assertEquals(current.builtInTools, merged.builtInTools)
+            assertEquals(current.headers, merged.headers)
+            assertEquals(current.customBody, merged.customBody)
+            assertEquals(current.enabled, merged.enabled)
+            assertEquals(current.supportsReasoning, merged.supportsReasoning)
+            assertEquals(current.useResponseApi, merged.useResponseApi)
+            assertEquals(current.includeHistoryReasoning, merged.includeHistoryReasoning)
+        }
+    }
+
+    @Test
+    fun customModelsMissingFromFetchAreRetained() {
+        val custom = AIModel(id = "custom", displayName = "Custom", providerId = "provider", isCustom = true)
+        val discovered = AIModel(id = "discovered", displayName = "Discovered", providerId = "provider")
+
+        val merged = mergeFetched(listOf(custom, discovered), emptyList())
+
+        assertEquals(listOf(custom), merged)
+    }
+
+    @Test
     fun freshApiCapabilitiesUpdateDiscoveredModels() {
         val existing = AIModel(
             id = "provider-model",
