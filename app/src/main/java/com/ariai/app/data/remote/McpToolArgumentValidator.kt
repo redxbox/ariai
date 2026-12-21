@@ -15,8 +15,7 @@ internal fun validateMcpToolArguments(schemaJson: String, arguments: JSONObject)
         value = arguments,
         properties = properties,
         allowAdditional = schema.optBoolean("additionalProperties", true),
-        childDepth = 0,
-        tooManyArgumentsMessage = "MCP tool has too many arguments."
+        childDepth = 0
     )
 }
 
@@ -85,8 +84,7 @@ private fun validateObjectValue(value: JSONObject, schema: JSONObject, depth: In
         value = value,
         properties = properties,
         allowAdditional = schema.optBoolean("additionalProperties", true),
-        childDepth = depth + 1,
-        tooManyArgumentsMessage = "MCP tool has too many nested arguments."
+        childDepth = depth + 1
     )
 }
 
@@ -94,9 +92,13 @@ private fun validateObjectEntries(
     value: JSONObject,
     properties: JSONObject,
     allowAdditional: Boolean,
-    childDepth: Int,
-    tooManyArgumentsMessage: String
+    childDepth: Int
 ) {
+    val tooManyArgumentsMessage = if (childDepth == 0) {
+        "MCP tool has too many arguments."
+    } else {
+        "MCP tool has too many nested arguments."
+    }
     val keys = value.keys()
     var checked = 0
     while (keys.hasNext()) {
