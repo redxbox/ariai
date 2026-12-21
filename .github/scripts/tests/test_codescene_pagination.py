@@ -9,10 +9,8 @@ import urllib.parse
 from codescene_test_support import cs, make_client, make_exporter, response
 
 
-def export_paged(exporter, endpoint, key, relative_output, **kwargs):
-    return exporter.export_paged(
-        cs.PagedExportSpec(endpoint, key, relative_output, **kwargs)
-    )
+def export_paged(exporter, spec):
+    return exporter.export_paged(spec)
 
 
 class PagedExportTests(unittest.TestCase):
@@ -33,12 +31,15 @@ class PagedExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
             exporter = make_exporter(client, output)
-            result = export_paged(exporter,
-                "/projects/7/analyses/11/files",
-                "files",
-                "files.json",
-                query={"page_size": 200},
-                required=True,
+            result = export_paged(
+                exporter,
+                cs.PagedExportSpec(
+                    "/projects/7/analyses/11/files",
+                    "files",
+                    "files.json",
+                    query={"page_size": 200},
+                    required=True,
+                ),
             )
             self.assertEqual([item["path"] for item in result["files"]], ["file-1", "file-2", "file-3"])
             self.assertEqual(result["files"][1]["nested"], {"page": 2})
@@ -62,11 +63,14 @@ class PagedExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             exporter = make_exporter(client, Path(directory))
             with self.assertRaises(cs.CodeSceneError):
-                export_paged(exporter,
-                    "/projects/7/analyses/11/files",
-                    "files",
-                    "files.json",
-                    required=True,
+                export_paged(
+                    exporter,
+                    cs.PagedExportSpec(
+                        "/projects/7/analyses/11/files",
+                        "files",
+                        "files.json",
+                        required=True,
+                    ),
                 )
 
     def test_page_number_mismatch_fails_required_export(self) -> None:
@@ -80,11 +84,14 @@ class PagedExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             exporter = make_exporter(client, Path(directory))
             with self.assertRaisesRegex(cs.CodeSceneError, "returned page 1"):
-                export_paged(exporter,
-                    "/projects/7/analyses/11/files",
-                    "files",
-                    "files.json",
-                    required=True,
+                export_paged(
+                    exporter,
+                    cs.PagedExportSpec(
+                        "/projects/7/analyses/11/files",
+                        "files",
+                        "files.json",
+                        required=True,
+                    ),
                 )
 
     def test_result_key_pages_preserve_query_and_output_counts(self) -> None:
@@ -105,16 +112,22 @@ class PagedExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
             exporter = make_exporter(client, output)
-            regular = export_paged(exporter,
-                "/projects/7/analyses/11/technical-debt",
-                "result",
-                "technical-debt.json",
+            regular = export_paged(
+                exporter,
+                cs.PagedExportSpec(
+                    "/projects/7/analyses/11/technical-debt",
+                    "result",
+                    "technical-debt.json",
+                ),
             )
-            targets = export_paged(exporter,
-                "/projects/7/analyses/11/technical-debt",
-                "result",
-                "technical-debt-refactoring-targets.json",
-                query={"refactoring_targets": "true"},
+            targets = export_paged(
+                exporter,
+                cs.PagedExportSpec(
+                    "/projects/7/analyses/11/technical-debt",
+                    "result",
+                    "technical-debt-refactoring-targets.json",
+                    query={"refactoring_targets": "true"},
+                ),
             )
             exporter.write_manifest()
             manifest = json.loads((output / "export-manifest.json").read_text())
@@ -158,10 +171,13 @@ class PagedExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
             exporter = make_exporter(client, output)
-            result = export_paged(exporter,
-                "/projects/7/analyses/11/technical-debt",
-                "result",
-                "technical-debt.json",
+            result = export_paged(
+                exporter,
+                cs.PagedExportSpec(
+                    "/projects/7/analyses/11/technical-debt",
+                    "result",
+                    "technical-debt.json",
+                ),
             )
             self.assertIsNone(result)
             self.assertFalse((output / "technical-debt.json").exists())

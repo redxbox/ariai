@@ -38,6 +38,13 @@ private fun <T> nextNonBlankLines(lines: List<T>, text: (T) -> String): List<T?>
     return result
 }
 
+private class ReplySplitLine(val text: String)
+
+private data class ReplyLineContext<T>(
+    val line: T,
+    val nextLine: T?
+)
+
 private class ReplySplitState {
     private val parts = mutableListOf<ReplyPart>()
     private val text = StringBuilder()
@@ -46,12 +53,13 @@ private class ReplySplitState {
     private var inCode = false
     private var language = ""
 
-    fun consume(line: String, nextLine: String) {
-        val trimmed = line.trim()
+    fun consume(context: ReplyLineContext<ReplySplitLine>) {
+        val line = context.line
+        val trimmed = line.text.trim()
         when {
-            trimmed.startsWith("```") -> consumeFence(trimmed)
-            inCode -> code.append(line).append('\n')
-            trimmed.isEmpty() -> consumeBlankLine(nextLine)
+            trimmed.startsWith("```") -> consumeFence(line)
+            inCode -> code.append(line.text).append('\n')
+            trimmed.isEmpty() -> consumeBlankLine(context.nextLine)
             else -> appendTextLine(line)
         }
     }
@@ -65,7 +73,8 @@ private class ReplySplitState {
         return parts
     }
 
-    private fun consumeFence(trimmed: String) {
+    private fun consumeFence(line: ReplySplitLine) {
+        val trimmed = line.text.trim()
         if (inCode) {
             parts.add(ReplyPart.Code(language, code.toString().trimEnd('\n'), complete = true))
             code.clear()
@@ -77,17 +86,17 @@ private class ReplySplitState {
         }
     }
 
-    private fun consumeBlankLine(nextLine: String) {
-        if (!(isListItemLine(lastTextLine) && isListItemLine(nextLine))) {
+    private fun consumeBlankLine(nextLine: ReplySplitLine?) {
+        if (!(isListItemLine(lastTextLine) && isListItemLine(nextLine?.text.orEmpty()))) {
             // Keep separate list items in one tight block, but split real paragraphs into
             // compact blocks so a Markdown blank line never becomes a blank text line.
             flushText()
         }
     }
 
-    private fun appendTextLine(line: String) {
-        text.append(line).append('\n')
-        lastTextLine = line
+    private fun appendTextLine(line: ReplySplitLine) {
+        text.append(line.text).append('\n')
+        lastTextLine = line.text
     }
 
     private fun flushText() {
@@ -100,10 +109,10 @@ private class ReplySplitState {
 /** Splits a reply into text paragraphs and fenced code blocks. */
 fun splitReply(raw: String): List<ReplyPart> {
     val state = ReplySplitState()
-    val sourceLines = raw.lines()
-    val nextNonBlankLines = nextNonBlankLines(sourceLines) { it }
-    for ((index, line) in sourceLines.withIndex()) {
-        state.consume(line, nextNonBlankLines[index].orEmpty())
+    val sourceLines = raw.lines().map(::ReplySplitLine)
+    val nextNonBlankLines = nextNonBlankLines(sourceLines) { it.text }
+    for (index in sourceLines.indices) {
+        state.consume(ReplyLineContext(sourceLines[index], nextNonBlankLines[index]))
     }
     return state.finish()
 }
@@ -115,36 +124,46 @@ private data class ReplySourceLine(
     val terminated: Boolean
 )
 
-private class ReplyBoundaryState(startOffset: Int) {
-    var inCode = false
-    var previousNonBlank: String? = null
-    var stableBoundary = startOffset
+private class ReplySource(
+    val raw: String,
+    val startOffset: Int
+) {
+    fun contentEnd(start: Int, newline: Int): Int = when {
+        newline < 0 -> raw.length
+        newline > start && raw[newline - 1] == '\r' -> newline - 1
+        else -> newline
+    }
 }
 
-private fun replySourceLines(raw: String, startOffset: Int): List<ReplySourceLine> {
+private class ReplyBoundaryState(source: ReplySource) {
+    var inCode = false
+    var previousNonBlank: String? = null
+    var stableBoundary = source.startOffset
+}
+
+private fun replySourceLines(source: ReplySource): List<ReplySourceLine> {
     val lines = mutableListOf<ReplySourceLine>()
-    var cursor = startOffset
-    while (cursor < raw.length) {
-        val newline = raw.indexOf('\n', cursor)
-        val end = if (newline >= 0) newline + 1 else raw.length
-        val contentEnd = replyContentEnd(raw, cursor, newline)
-        lines += ReplySourceLine(cursor, end, raw.substring(cursor, contentEnd), newline >= 0)
+    var cursor = source.startOffset
+    while (cursor < source.raw.length) {
+        val newline = source.raw.indexOf('\n', cursor)
+        val end = if (newline >= 0) newline + 1 else source.raw.length
+        val contentEnd = source.contentEnd(cursor, newline)
+        lines += ReplySourceLine(
+            cursor,
+            end,
+            source.raw.substring(cursor, contentEnd),
+            newline >= 0
+        )
         cursor = end
     }
     return lines
 }
 
-private fun replyContentEnd(raw: String, start: Int, newline: Int): Int = when {
-    newline < 0 -> raw.length
-    newline > start && raw[newline - 1] == '\r' -> newline - 1
-    else -> newline
-}
-
 private fun consumeReplyBoundaryLine(
     state: ReplyBoundaryState,
-    line: ReplySourceLine,
-    nextLine: ReplySourceLine?
+    context: ReplyLineContext<ReplySourceLine>
 ) {
+    val line = context.line
     val trimmed = line.text.trim()
     if (trimmed.startsWith("```")) {
         consumeReplyFence(state, line)
@@ -155,7 +174,7 @@ private fun consumeReplyBoundaryLine(
         state.previousNonBlank = line.text
         return
     }
-    consumeBlankReplyLine(state, nextLine)
+    consumeBlankReplyLine(state, context.nextLine)
 }
 
 private fun consumeReplyFence(state: ReplyBoundaryState, line: ReplySourceLine) {
@@ -189,7 +208,7 @@ class ReplyBlockCache {
         }
         if (!raw.startsWith(committedRaw)) reset()
 
-        val stableBoundary = stableReplyBoundary(raw, committedRaw.length)
+        val stableBoundary = stableReplyBoundary(ReplySource(raw, committedRaw.length))
         if (stableBoundary > committedRaw.length) {
             val addition = raw.substring(committedRaw.length, stableBoundary)
             committedParts = committedParts + splitReply(addition)
@@ -203,16 +222,16 @@ class ReplyBlockCache {
         committedParts = emptyList()
     }
 
-    private fun stableReplyBoundary(raw: String, startOffset: Int): Int {
-        val lines = replySourceLines(raw, startOffset)
+    private fun stableReplyBoundary(source: ReplySource): Int {
+        val lines = replySourceLines(source)
         val nextNonBlankLines = nextNonBlankLines(lines) { it.text }
-        val state = ReplyBoundaryState(startOffset)
+        val state = ReplyBoundaryState(source)
         for (index in lines.indices) {
             val line = lines[index]
             // The final unterminated line may still grow into a fence or list marker.
             if (!line.terminated) break
-            consumeReplyBoundaryLine(state, line, nextNonBlankLines[index])
+            consumeReplyBoundaryLine(state, ReplyLineContext(line, nextNonBlankLines[index]))
         }
-        return state.stableBoundary.coerceAtMost(raw.length)
+        return state.stableBoundary.coerceAtMost(source.raw.length)
     }
 }
