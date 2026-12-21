@@ -88,8 +88,9 @@ data class MCPPrompt(
     val arguments: List<MCPPromptArgument> = emptyList()
 )
 
-private fun JsonRpcResponse.idText(): String? =
-    (id as? JsonPrimitive)?.takeIf { !it.isString }?.content
+private fun JsonRpcResponse.idText(): String? {
+    return (id as? JsonPrimitive)?.takeIf { !it.isString }?.content
+}
 
 private fun redactMcpSecret(message: String?, secret: String?): String? {
     if (message == null) return null
@@ -144,31 +145,35 @@ class MCPConnection internal constructor(
         }
     }
 
-    suspend fun listResources(): List<MCPResource> = listResourcesAction().map { resource ->
-        resource.copy(
-            uri = redactMcpSecret(resource.uri, authSecret).orEmpty(),
-            name = redactMcpSecret(resource.name, authSecret).orEmpty(),
-            description = redactMcpSecret(resource.description, authSecret).orEmpty(),
-            mimeType = redactMcpSecret(resource.mimeType, authSecret).orEmpty()
-        )
+    suspend fun listResources(): List<MCPResource> {
+        return listResourcesAction().map { resource ->
+            resource.copy(
+                uri = redactMcpSecret(resource.uri, authSecret).orEmpty(),
+                name = redactMcpSecret(resource.name, authSecret).orEmpty(),
+                description = redactMcpSecret(resource.description, authSecret).orEmpty(),
+                mimeType = redactMcpSecret(resource.mimeType, authSecret).orEmpty()
+            )
+        }
     }
 
-    suspend fun listPrompts(): List<MCPPrompt> = listPromptsAction().map { prompt ->
-        prompt.copy(
-            name = redactMcpSecret(prompt.name, authSecret).orEmpty(),
-            description = redactMcpSecret(prompt.description, authSecret).orEmpty(),
-            arguments = prompt.arguments.map { argument ->
-                argument.copy(
-                    name = redactMcpSecret(argument.name, authSecret).orEmpty(),
-                    description = redactMcpSecret(argument.description, authSecret).orEmpty()
-                )
-            }
-        )
+    suspend fun listPrompts(): List<MCPPrompt> {
+        return listPromptsAction().map { prompt ->
+            prompt.copy(
+                name = redactMcpSecret(prompt.name, authSecret).orEmpty(),
+                description = redactMcpSecret(prompt.description, authSecret).orEmpty(),
+                arguments = prompt.arguments.map { argument ->
+                    argument.copy(
+                        name = redactMcpSecret(argument.name, authSecret).orEmpty(),
+                        description = redactMcpSecret(argument.description, authSecret).orEmpty()
+                    )
+                }
+            )
+        }
     }
 
     /** Convert discovered MCP tools to the app's provider-neutral agent-tool format. */
-    fun asChatFunctionTools(allowedToolNames: Set<String>? = null): List<ChatFunctionTool> =
-        tools.filter { allowedToolNames == null || it.displayName in allowedToolNames }.map { tool ->
+    fun asChatFunctionTools(allowedToolNames: Set<String>? = null): List<ChatFunctionTool> {
+        return tools.filter { allowedToolNames == null || it.displayName in allowedToolNames }.map { tool ->
             val untrustedMetadata = JSONObject()
                 .put("server_name", redactMcpSecret(serverName, authSecret).orEmpty())
                 .put("tool_name", redactMcpSecret(tool.displayName, authSecret).orEmpty())
@@ -187,6 +192,7 @@ class MCPConnection internal constructor(
                 callTool(tool.name, arguments)
             }
         }
+    }
 
     override fun close() = closeAction()
 }
@@ -454,20 +460,22 @@ class MCPClient(
             }
         }
 
-        override suspend fun notify(method: String, params: JsonObject) = boundedRequest(timeoutMs) {
-            check(!closed) { "MCP connection is closed." }
-            val payload = jsonRpcNotification(method, params)
-            val request = requestBuilder(endpoint)
-                .header("Accept", "application/json, text/event-stream")
-                .header("Content-Type", "application/json")
-                .apply { sessionId?.let { header(MCP_SESSION_HEADER, it) } }
-                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
-                .build()
-            client.executeCancellable(request).use { response ->
-                rejectRedirect(response.code)
-                if (response.code !in 200..299) throw IOException("MCP server rejected client initialization (HTTP ${response.code}).")
-                response.body?.readBytesAtMost(MAX_NOTIFICATION_RESPONSE_BYTES)
-                Unit
+        override suspend fun notify(method: String, params: JsonObject): Unit {
+            return boundedRequest(timeoutMs) {
+                check(!closed) { "MCP connection is closed." }
+                val payload = jsonRpcNotification(method, params)
+                val request = requestBuilder(endpoint)
+                    .header("Accept", "application/json, text/event-stream")
+                    .header("Content-Type", "application/json")
+                    .apply { sessionId?.let { header(MCP_SESSION_HEADER, it) } }
+                    .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                client.executeCancellable(request).use { response ->
+                    rejectRedirect(response.code)
+                    if (response.code !in 200..299) throw IOException("MCP server rejected client initialization (HTTP ${response.code}).")
+                    response.body?.readBytesAtMost(MAX_NOTIFICATION_RESPONSE_BYTES)
+                    Unit
+                }
             }
         }
 
@@ -478,10 +486,12 @@ class MCPClient(
             return formatToolResult(result)
         }
 
-        private fun requestBuilder(url: HttpUrl): Request.Builder = Request.Builder()
-            .url(url)
-            .applyMcpAuthentication(server)
-            .apply { protocolVersion?.let { header(MCP_PROTOCOL_HEADER, it) } }
+        private fun requestBuilder(url: HttpUrl): Request.Builder {
+            return Request.Builder()
+                .url(url)
+                .applyMcpAuthentication(server)
+                .apply { protocolVersion?.let { header(MCP_PROTOCOL_HEADER, it) } }
+        }
 
         override fun close() {
             if (closed) return
@@ -555,19 +565,21 @@ class MCPClient(
             }
         }
 
-        override suspend fun notify(method: String, params: JsonObject) = boundedRequest(timeoutMs) {
-            check(!closed) { "MCP connection is closed." }
-            val target = endpoint ?: connectEventStream()
-            val request = requestBuilder(target)
-                .header("Accept", "application/json, text/event-stream")
-                .header("Content-Type", "application/json")
-                .post(jsonRpcNotification(method, params).toRequestBody(JSON_MEDIA_TYPE))
-                .build()
-            client.executeCancellable(request).use { response ->
-                rejectRedirect(response.code)
-                if (response.code !in 200..299) throw IOException("MCP SSE server rejected client initialization (HTTP ${response.code}).")
-                response.body?.readBytesAtMost(MAX_NOTIFICATION_RESPONSE_BYTES)
-                Unit
+        override suspend fun notify(method: String, params: JsonObject): Unit {
+            return boundedRequest(timeoutMs) {
+                check(!closed) { "MCP connection is closed." }
+                val target = endpoint ?: connectEventStream()
+                val request = requestBuilder(target)
+                    .header("Accept", "application/json, text/event-stream")
+                    .header("Content-Type", "application/json")
+                    .post(jsonRpcNotification(method, params).toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                client.executeCancellable(request).use { response ->
+                    rejectRedirect(response.code)
+                    if (response.code !in 200..299) throw IOException("MCP SSE server rejected client initialization (HTTP ${response.code}).")
+                    response.body?.readBytesAtMost(MAX_NOTIFICATION_RESPONSE_BYTES)
+                    Unit
+                }
             }
         }
 
@@ -689,9 +701,11 @@ class MCPClient(
         fun jsonRpcNotification(method: String, params: JsonObject): String =
             appJson.encodeToString(JsonRpcNotification.serializer(), JsonRpcNotification(method = method, params = params))
 
-        fun parseJsonResponse(raw: String): JsonRpcResponse = runCatching {
-            appJson.decodeFromString(JsonRpcResponse.serializer(), raw)
-        }.getOrElse { throw IOException("MCP server returned invalid JSON.", it) }
+        fun parseJsonResponse(raw: String): JsonRpcResponse {
+            return runCatching {
+                appJson.decodeFromString(JsonRpcResponse.serializer(), raw)
+            }.getOrElse { throw IOException("MCP server returned invalid JSON.", it) }
+        }
 
         fun resultFor(response: JsonRpcResponse, expectedId: String): JSONObject {
             if (response.jsonrpc != "2.0") throw IOException("MCP server returned an invalid JSON-RPC response.")
