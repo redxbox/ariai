@@ -7,7 +7,10 @@ import json
 from pathlib import Path
 import sys
 
-SCRIPT = Path(__file__).resolve().parents[1] / "codescene_full_scan.py"
+SCRIPT_DIR = Path(__file__).resolve().parents[1]
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+SCRIPT = SCRIPT_DIR / "codescene_full_scan.py"
 SPEC = importlib.util.spec_from_file_location("codescene_full_scan", SCRIPT)
 assert SPEC and SPEC.loader
 cs = importlib.util.module_from_spec(SPEC)
