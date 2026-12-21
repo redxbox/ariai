@@ -117,6 +117,10 @@ private fun Request.Builder.applyMcpAuthentication(server: McpServerItem): Reque
     return this
 }
 
+private fun mcpServerUrl(server: McpServerItem): HttpUrl {
+    return server.url.toHttpUrlOrNull() ?: throw IOException("Invalid MCP server URL.")
+}
+
 /** An initialized, short-lived connection to one configured MCP server. */
 class MCPConnection internal constructor(
     val serverId: String,
@@ -414,7 +418,7 @@ class MCPClient(
         private val toolCallTimeoutMs: Long
     ) : MCPProtocolSession {
         private val nextId = AtomicLong(0)
-        private val endpoint = server.url.toHttpUrlOrNull() ?: throw IOException("Invalid MCP server URL.")
+        private val endpoint = mcpServerUrl(server)
         @Volatile private var sessionId: String? = null
         @Volatile private var protocolVersion: String? = null
         @Volatile private var closed = false
@@ -518,7 +522,7 @@ class MCPClient(
         private val timeoutMs: Long,
         private val toolCallTimeoutMs: Long
     ) : MCPProtocolSession {
-        private val baseUrl = server.url.toHttpUrlOrNull() ?: throw IOException("Invalid MCP server URL.")
+        private val baseUrl = mcpServerUrl(server)
         private val nextId = AtomicLong(0)
         private val pending = ConcurrentHashMap<String, CompletableDeferred<JsonRpcResponse>>()
         private val earlyResponses = ConcurrentHashMap<String, JsonRpcResponse>()
