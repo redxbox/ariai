@@ -718,76 +718,98 @@ class AnalysisExporter:
 
     def _export_components(self, components: list[Json]) -> None:
         for index, component in enumerate(components, start=1):
-            if not isinstance(component, dict):
-                self._record_unavailable(
-                    f"{self.analysis_path}/components[{index}]",
-                    CodeSceneError("Component entry is not an object"),
-                )
-                continue
-            name = str(component.get("name") or f"component-{index}")
-            ref = str(component.get("ref") or "")
-            candidates = [name]
-            ref_name = urllib.parse.unquote(ref.rstrip("/").rsplit("/", 1)[-1])
-            if ref_name and ref_name not in candidates:
-                candidates.append(ref_name)
-
-            details_endpoint = None
-            details = None
-            last_error: CodeSceneError | None = None
-            for candidate in candidates:
-                endpoint = (
-                    f"{self.analysis_path}/components/"
-                    + urllib.parse.quote(candidate, safe="")
-                )
-                try:
-                    details = self.client.request("GET", endpoint).data
-                    details_endpoint = endpoint
-                    break
-                except ApiError as error:
-                    last_error = error
-                    if error.status != 404:
-                        break
-                except CodeSceneError as error:
-                    last_error = error
-                    break
-
-            slug = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip(".-")[:60]
-            slug = slug or "component"
-            prefix = f"{index:04d}-{slug}"
-            entry: dict[str, Any] = {"name": name, "ref": ref}
-            if details_endpoint is None or details is None:
-                entry["status"] = "unavailable"
-                self.component_index.append(entry)
-                self._record_unavailable(
-                    f"{self.analysis_path}/components/{name}",
-                    last_error or CodeSceneError("Component details unavailable"),
-                )
-                continue
-
-            details_output = f"components/details/{prefix}.json"
-            write_json(self.output_dir / details_output, details)
-            entry["details_file"] = details_output
-            files_output = f"components/files/{prefix}.json"
-            component_files = self.export_paged(
-                details_endpoint + "/files",
-                "files",
-                files_output,
-                query={"page_size": 200, "order_by": "change_frequency"},
-            )
-            if component_files is not None:
-                entry["files_file"] = files_output
-                entry["file_count"] = len(component_files.get("files", []))
-            experience_output = f"components/experience/{prefix}.json"
-            experience = self.export_optional(
-                details_endpoint + "/experience/languages",
-                experience_output,
-            )
-            if experience is not None:
-                entry["experience_file"] = experience_output
-            entry["status"] = "exported"
-            self.component_index.append(entry)
-
+            self._export_component(index, component)
         write_json(self.output_dir / "component-details-index.json", self.component_index)
+
+    def _export_component(self, index: int, component: Json) -> None:
+        if not isinstance(component, dict):
+            self._record_unavailable(
+                f"{self.analysis_path}/components[{index}]",
+                CodeSceneError("Component entry is not an object"),
+            )
+            return
+        name, ref, candidates = self._component_identity(index, component)
+        details_endpoint, details, last_error = self._find_component_details(candidates)
+        entry, prefix = self._component_entry(index, name, ref)
+        if details_endpoint is None or details is None:
+            entry["status"] = "unavailable"
+            self.component_index.append(entry)
+            self._record_unavailable(
+                f"{self.analysis_path}/components/{name}",
+                last_error or CodeSceneError("Component details unavailable"),
+            )
+            return
+        self._export_available_component(entry, prefix, details_endpoint, details)
+
+    def _component_identity(self, index: int, component: dict[str, Any]) -> tuple[str, str, list[str]]:
+        name = str(component.get("name") or f"component-{index}")
+        ref = str(component.get("ref") or "")
+        candidates = [name]
+        ref_name = urllib.parse.unquote(ref.rstrip("/").rsplit("/", 1)[-1])
+        if ref_name and ref_name not in candidates:
+            candidates.append(ref_name)
+        return name, ref, candidates
+
+    def _find_component_details(
+        self,
+        candidates: list[str],
+    ) -> tuple[str | None, Json | None, CodeSceneError | None]:
+        details_endpoint = None
+        details = None
+        last_error: CodeSceneError | None = None
+        for candidate in candidates:
+            endpoint = (
+                f"{self.analysis_path}/components/"
+                + urllib.parse.quote(candidate, safe="")
+            )
+            try:
+                details = self.client.request("GET", endpoint).data
+                details_endpoint = endpoint
+                break
+            except ApiError as error:
+                last_error = error
+                if error.status != 404:
+                    break
+            except CodeSceneError as error:
+                last_error = error
+                break
+        return details_endpoint, details, last_error
+
+    def _component_entry(self, index: int, name: str, ref: str) -> tuple[dict[str, Any], str]:
+        slug = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip(".-")[:60]
+        slug = slug or "component"
+        prefix = f"{index:04d}-{slug}"
+        return {"name": name, "ref": ref}, prefix
+
+    def _export_available_component(
+        self,
+        entry: dict[str, Any],
+        prefix: str,
+        details_endpoint: str,
+        details: Json,
+    ) -> None:
+        details_output = f"components/details/{prefix}.json"
+        write_json(self.output_dir / details_output, details)
+        entry["details_file"] = details_output
+        files_output = f"components/files/{prefix}.json"
+        component_files = self.export_paged(
+            details_endpoint + "/files",
+            "files",
+            files_output,
+            query={"page_size": 200, "order_by": "change_frequency"},
+        )
+        if component_files is not None:
+            entry["files_file"] = files_output
+            entry["file_count"] = len(component_files.get("files", []))
+        experience_output = f"components/experience/{prefix}.json"
+        experience = self.export_optional(
+            details_endpoint + "/experience/languages",
+            experience_output,
+        )
+        if experience is not None:
+            entry["experience_file"] = experience_output
+        entry["status"] = "exported"
+        self.component_index.append(entry)
 
     def write_report(self, analysis: Json, files: Json | None) -> None:
         report = build_markdown_report(
