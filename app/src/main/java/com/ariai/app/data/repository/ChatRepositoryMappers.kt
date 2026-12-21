@@ -3,8 +3,28 @@ package com.ariai.app.data.repository
 import com.ariai.app.data.local.*
 import com.ariai.app.data.models.*
 
+private enum class MapperOperation {
+    PROVIDER_TYPE,
+    CUSTOM_HEADERS_PARSE,
+    PROVIDER_TO_MODEL,
+    CUSTOM_HEADERS_SERIALIZE,
+    ATTACHMENT_HYDRATE,
+    ATTACHMENTS_PARSE,
+    MESSAGE_TO_MODEL
+}
+
+private fun MapperOperation.label(): String = when (this) {
+    MapperOperation.PROVIDER_TYPE -> "provider type"
+    MapperOperation.CUSTOM_HEADERS_PARSE -> "custom headers parse"
+    MapperOperation.PROVIDER_TO_MODEL -> "provider toModel"
+    MapperOperation.CUSTOM_HEADERS_SERIALIZE -> "custom headers serialize"
+    MapperOperation.ATTACHMENT_HYDRATE -> "attachment hydrate"
+    MapperOperation.ATTACHMENTS_PARSE -> "attachments parse"
+    MapperOperation.MESSAGE_TO_MODEL -> "message toModel"
+}
+
 private inline fun <T> mapRowOrFallback(
-    label: String,
+    operation: MapperOperation,
     fallback: () -> T,
     block: () -> T
 ): T {
@@ -13,8 +33,39 @@ private inline fun <T> mapRowOrFallback(
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
     } catch (e: Exception) {
-        com.ariai.app.util.AppLog.warn(e, label)
+        com.ariai.app.util.AppLog.warn(e, operation.label())
         fallback()
+    }
+}
+
+private class DecryptedProviderFields(private val provider: ProviderEntity) {
+    private val keyVault = com.ariai.app.util.KeyVault
+
+    val key: String? by lazy { keyVault.decryptOrNull(provider.apiKey) }
+    val headers: String? by lazy { keyVault.decryptOrNull(provider.customHeaders) }
+    val body: String? by lazy { provider.customBody?.let(keyVault::decryptOrNull) }
+    val models: String? by lazy { keyVault.decryptOrNull(provider.modelsJson) }
+    val oauthState: String? by lazy { provider.oauthState?.let(keyVault::decryptOrNull) }
+}
+
+private class ProviderReentryState(
+    private val provider: ProviderEntity,
+    private val decrypted: DecryptedProviderFields,
+    private val authType: ProviderAuthType
+) {
+    val oauthStateNeedsReentry: Boolean by lazy {
+        authType == ProviderAuthType.OAUTH2 &&
+            provider.oauthState?.startsWith("enc1:") == true && decrypted.oauthState == null
+    }
+    val apiKeyNeedsReentry: Boolean by lazy {
+        authType == ProviderAuthType.API_KEY &&
+            provider.apiKey.startsWith("enc1:") && decrypted.key == null
+    }
+    val providerConfigNeedsReentry: Boolean by lazy {
+        val headersLocked = provider.customHeaders.startsWith("enc1:") && decrypted.headers == null
+        val bodyLocked = provider.customBody?.startsWith("enc1:") == true && decrypted.body == null
+        val modelsLocked = provider.modelsJson.startsWith("enc1:") && decrypted.models == null
+        headersLocked || bodyLocked || modelsLocked
     }
 }
 
@@ -41,13 +92,13 @@ private fun ProviderEntity.oauthConfigOrNull(): OAuth2Config? {
 
 /** Stored provider type, or the generic OpenAI-compatible type when the stored value is unknown. */
 private fun ProviderEntity.providerTypeOrDefault(): ProviderType {
-    return mapRowOrFallback("provider type", { ProviderType.OPENAI_COMPATIBLE }) {
+    return mapRowOrFallback(MapperOperation.PROVIDER_TYPE, { ProviderType.OPENAI_COMPATIBLE }) {
         ProviderType.valueOf(type)
     }
 }
 
 private fun parseHeadersOrEmpty(decryptedHeaders: String?): Map<String, String> {
-    return mapRowOrFallback("custom headers parse", { emptyMap() }) {
+    return mapRowOrFallback(MapperOperation.CUSTOM_HEADERS_PARSE, { emptyMap() }) {
         Converters().toStringMap(decryptedHeaders.orEmpty())
     }
 }
@@ -65,23 +116,24 @@ private fun ProviderEntity.modelsWithDefaults(json: String, providerType: Provid
 }
 
 internal fun ProviderEntity.toModel(): Provider {
-    val keyVault = com.ariai.app.util.KeyVault
-    val decryptedKey = keyVault.decryptOrNull(apiKey)
-    val decryptedHeaders = keyVault.decryptOrNull(customHeaders)
-    val decryptedBody = customBody?.let(keyVault::decryptOrNull)
-    val decryptedModels = keyVault.decryptOrNull(modelsJson)
+    val decrypted = DecryptedProviderFields(this)
+    val decryptedKey = decrypted.key
+    val decryptedHeaders = decrypted.headers
+    val decryptedBody = decrypted.body
+    val decryptedModels = decrypted.models
     val parsedAuthType = runCatching { ProviderAuthType.valueOf(authType) }
         .getOrDefault(ProviderAuthType.API_KEY)
-    val decryptedOAuthState = oauthState?.let(keyVault::decryptOrNull)
-    val oauthStateNeedsReentry = oauthStateNeedsReentry(parsedAuthType, decryptedOAuthState)
+    val decryptedOAuthState = decrypted.oauthState
+    val reentry = ProviderReentryState(this, decrypted, parsedAuthType)
+    val oauthStateNeedsReentry = reentry.oauthStateNeedsReentry
     val oauthConfig = oauthConfigOrNull()
-    val apiKeyNeedsReentry = parsedAuthType == ProviderAuthType.API_KEY && apiKey.startsWith("enc1:") && decryptedKey == null
-    val providerConfigNeedsReentry = providerConfigNeedsReentry(decryptedHeaders, decryptedBody, decryptedModels)
+    val apiKeyNeedsReentry = reentry.apiKeyNeedsReentry
+    val providerConfigNeedsReentry = reentry.providerConfigNeedsReentry
     val providerType = providerTypeOrDefault()
     val safeModelsJson = safeModelsJson(decryptedModels)
     return mapRowOrFallback(
-        "provider toModel",
-        { fallbackProvider(decryptedKey, apiKeyNeedsReentry, providerConfigNeedsReentry) }
+        MapperOperation.PROVIDER_TO_MODEL,
+        { fallbackProvider(decrypted, reentry) }
     ) {
         Provider(
             id = id,
@@ -106,35 +158,18 @@ internal fun ProviderEntity.toModel(): Provider {
 
 /** A minimal, usable provider for a row that could not be fully parsed, so the list still loads. */
 private fun ProviderEntity.fallbackProvider(
-    decryptedKey: String?,
-    apiKeyNeedsReentry: Boolean,
-    providerConfigNeedsReentry: Boolean
+    decrypted: DecryptedProviderFields,
+    reentry: ProviderReentryState
 ): Provider {
     return Provider(
         id = id,
         name = name.ifBlank { "Unknown" },
         type = ProviderType.OPENAI_COMPATIBLE,
         baseUrl = baseUrl.ifBlank { "https://api.openai.com/v1" },
-        apiKey = decryptedKey.orEmpty(),
-        apiKeyNeedsReentry = apiKeyNeedsReentry,
-        providerConfigNeedsReentry = providerConfigNeedsReentry
+        apiKey = decrypted.key.orEmpty(),
+        apiKeyNeedsReentry = reentry.apiKeyNeedsReentry,
+        providerConfigNeedsReentry = reentry.providerConfigNeedsReentry
     )
-}
-
-private fun ProviderEntity.oauthStateNeedsReentry(authType: ProviderAuthType, decryptedOAuthState: String?): Boolean {
-    return authType == ProviderAuthType.OAUTH2 && oauthState?.startsWith("enc1:") == true && decryptedOAuthState == null
-}
-
-/** True when an encrypted headers, body or model field could not be decrypted with the current key. */
-private fun ProviderEntity.providerConfigNeedsReentry(
-    decryptedHeaders: String?,
-    decryptedBody: String?,
-    decryptedModels: String?
-): Boolean {
-    val headersLocked = customHeaders.startsWith("enc1:") && decryptedHeaders == null
-    val bodyLocked = customBody?.startsWith("enc1:") == true && decryptedBody == null
-    val modelsLocked = modelsJson.startsWith("enc1:") && decryptedModels == null
-    return headersLocked || bodyLocked || modelsLocked
 }
 
 internal fun Provider.toEntity(): ProviderEntity {
@@ -160,7 +195,7 @@ internal fun Provider.toEntity(): ProviderEntity {
 }
 
 private fun serializeHeaders(headers: Map<String, String>): String {
-    return mapRowOrFallback("custom headers serialize", { "" }) {
+    return mapRowOrFallback(MapperOperation.CUSTOM_HEADERS_SERIALIZE, { "" }) {
         Converters().fromStringMap(headers)
     }
 }
@@ -215,7 +250,7 @@ internal fun Attachment.persisted(onFileSaved: (java.io.File) -> Unit): Attachme
 internal fun MessageEntity.storagePaths(): Set<String> {
     return buildSet {
         imagePath?.let { add(it) }
-        parseAttachments(attachmentsJson).forEach { attachment ->
+        parseAttachments().forEach { attachment ->
             attachment.uri?.let { add(it) }
         }
     }
@@ -224,15 +259,15 @@ internal fun MessageEntity.storagePaths(): Set<String> {
 /** Loads the bytes of a stored attachment so a model can receive it. */
 internal fun Attachment.hydrated(): Attachment {
     if (base64Data != null || uri == null) return this
-    return mapRowOrFallback("attachment hydrate", { this }) {
+    return mapRowOrFallback(MapperOperation.ATTACHMENT_HYDRATE, { this }) {
         val bytes = java.io.File(uri).readBytes()
         copy(base64Data = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
     }
 }
 
-private fun parseAttachments(json: String): List<Attachment> {
-    return mapRowOrFallback("attachments parse", { emptyList() }) {
-        val array = org.json.JSONArray(json)
+private fun MessageEntity.parseAttachments(): List<Attachment> {
+    return mapRowOrFallback(MapperOperation.ATTACHMENTS_PARSE, { emptyList() }) {
+        val array = org.json.JSONArray(attachmentsJson)
         (0 until array.length()).map { i ->
             val o = array.getJSONObject(i)
             Attachment(
@@ -264,7 +299,7 @@ private fun List<Attachment>.toJson(): String {
 
 internal fun MessageEntity.toModel(): ChatMessage {
     return mapRowOrFallback(
-        "message toModel",
+        MapperOperation.MESSAGE_TO_MODEL,
         { ChatMessage(id = id, chatId = chatId, role = MessageRole.USER, content = content, timestamp = timestamp) }
     ) {
         ChatMessage(
@@ -280,7 +315,7 @@ internal fun MessageEntity.toModel(): ChatMessage {
             branchChildren = if (branchChildren.isEmpty()) emptyList() else branchChildren.split("|||"),
             reasoning = reasoning,
             imagePath = imagePath,
-            attachments = parseAttachments(attachmentsJson),
+            attachments = parseAttachments(),
             usage = usageOrNull()
         )
     }
