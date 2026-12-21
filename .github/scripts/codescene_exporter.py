@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import hashlib
 from pathlib import Path
 import re
@@ -17,28 +18,32 @@ from codescene_common import (
     utc_now,
     write_json,
 )
-from codescene_report import build_markdown_report
+from codescene_report import ReportData, build_markdown_report
 
+@dataclass(frozen=True)
+class PagedExportSpec:
+    """The endpoint and output contract for one paginated export."""
+
+    endpoint: str
+    key: str
+    relative_output: str
+    query: dict[str, Any] | None = None
+    required: bool = False
+
+
+@dataclass(eq=False, repr=False)
 class _PagedExportState:
     """Mutable state for one bounded paginated export."""
 
-    def __init__(
-        self,
-        client: CodeSceneClient,
-        endpoint: str,
-        key: str,
-        query: dict[str, Any] | None,
-        pagination: dict[str, Any],
-    ) -> None:
-        self.client = client
-        self.endpoint = endpoint
-        self.key = key
-        self.query = query
-        self.pagination = pagination
-        self.items: list[Json] = []
-        self.first_page: dict[str, Any] = {}
-        self.page = 1
-        self.max_pages = 1
+    client: CodeSceneClient
+    endpoint: str
+    key: str
+    query: dict[str, Any] | None
+    pagination: dict[str, Any]
+    items: list[Json] = field(default_factory=list, init=False)
+    first_page: dict[str, Any] = field(default_factory=dict, init=False)
+    page: int = field(default=1, init=False)
+    max_pages: int = field(default=1, init=False)
 
     def collect(self) -> None:
         while True:
@@ -114,34 +119,28 @@ class _PagedExportState:
             raise CodeSceneError(f"{self.endpoint} exceeded the 10000-page safety limit")
 
 
+@dataclass(eq=False, repr=False)
 class AnalysisExporter:
-    def __init__(
-        self,
-        client: CodeSceneClient,
-        output_dir: Path,
-        *,
-        analysis_id: str,
-        previous_analysis_id: str | None,
-        triggered: bool,
-        project: Json,
-        started_at: str,
-        scope_preflight: Json = None,
-    ) -> None:
-        self.client = client
-        self.output_dir = output_dir
-        self.analysis_id = analysis_id
-        self.previous_analysis_id = previous_analysis_id
-        self.triggered = triggered
-        self.project = project
-        self.started_at = started_at
-        self.scope_preflight = scope_preflight
-        self.analysis_path = f"{client.project_path}/analyses/{analysis_id}"
-        self.unavailable: list[dict[str, Any]] = []
-        self.counts: dict[str, int] = {}
-        self.component_index: list[dict[str, Any]] = []
-        # Keyed by output path so endpoints sharing a result key (notably
-        # technical-debt) cannot overwrite each other's counts or page state.
-        self.pagination: dict[str, dict[str, Any]] = {}
+    """Export all available data for one completed analysis."""
+
+    client: CodeSceneClient
+    output_dir: Path
+    analysis_id: str = field(kw_only=True)
+    previous_analysis_id: str | None = field(kw_only=True)
+    triggered: bool = field(kw_only=True)
+    project: Json = field(kw_only=True)
+    started_at: str = field(kw_only=True)
+    scope_preflight: Json = field(default=None, kw_only=True)
+    analysis_path: str = field(init=False)
+    unavailable: list[dict[str, Any]] = field(default_factory=list, init=False)
+    counts: dict[str, int] = field(default_factory=dict, init=False)
+    component_index: list[dict[str, Any]] = field(default_factory=list, init=False)
+    # Keyed by output path so endpoints sharing a result key (notably
+    # technical-debt) cannot overwrite each other's counts or page state.
+    pagination: dict[str, dict[str, Any]] = field(default_factory=dict, init=False)
+
+    def __post_init__(self) -> None:
+        self.analysis_path = f"{self.client.project_path}/analyses/{self.analysis_id}"
 
     @property
     def incomplete_paginated_exports(self) -> list[dict[str, Any]]:
@@ -177,15 +176,11 @@ class AnalysisExporter:
             self.counts[count_key] = len(response.data)
         return response.data
 
-    def export_paged(
-        self,
-        endpoint: str,
-        key: str,
-        relative_output: str,
-        *,
-        query: dict[str, Any] | None = None,
-        required: bool = False,
-    ) -> Json | None:
+    def export_paged(self, spec: PagedExportSpec) -> Json | None:
+        endpoint = spec.endpoint
+        key = spec.key
+        relative_output = spec.relative_output
+        query = spec.query
         output_path = Path(relative_output).as_posix()
         pagination: dict[str, Any] = {
             "endpoint": endpoint,
@@ -204,7 +199,7 @@ class AnalysisExporter:
             # Keep the partial page state even when no partial JSON file is
             # written. The manifest must never describe this as complete.
             pagination["complete"] = False
-            if required:
+            if spec.required:
                 raise
             error_endpoint = endpoint
             if query:
@@ -246,11 +241,13 @@ class AnalysisExporter:
     def run(self) -> tuple[Json, Json | None]:
         analysis = self._read_analysis()
         files = self.export_paged(
-            self.analysis_path + "/files",
-            "files",
-            "files.json",
-            query={"page_size": 200, "order_by": "change_frequency"},
-            required=True,
+            PagedExportSpec(
+                self.analysis_path + "/files",
+                "files",
+                "files.json",
+                query={"page_size": 200, "order_by": "change_frequency"},
+                required=True,
+            )
         )
         components = self._export_core_collections()
         self._export_optional_endpoints()
@@ -268,21 +265,27 @@ class AnalysisExporter:
 
     def _export_core_collections(self) -> Json | None:
         components = self.export_paged(
-            self.analysis_path + "/components",
-            "components",
-            "components.json",
+            PagedExportSpec(
+                self.analysis_path + "/components",
+                "components",
+                "components.json",
+            )
         )
         self.export_paged(
-            self.analysis_path + "/commits",
-            "commits",
-            "commits.json",
-            query={"page_size": 200},
+            PagedExportSpec(
+                self.analysis_path + "/commits",
+                "commits",
+                "commits.json",
+                query={"page_size": 200},
+            )
         )
         self.export_paged(
-            self.analysis_path + "/issues",
-            "issues",
-            "issues.json",
-            query={"page_size": 200},
+            PagedExportSpec(
+                self.analysis_path + "/issues",
+                "issues",
+                "issues.json",
+                query={"page_size": 200},
+            )
         )
         return components
 
@@ -317,7 +320,7 @@ class AnalysisExporter:
         result_key: str | None,
     ) -> None:
         if result_key is not None:
-            self.export_paged(endpoint, result_key, output, query=query)
+            self.export_paged(PagedExportSpec(endpoint, result_key, output, query=query))
         elif query:
             try:
                 response = self.client.request("GET", endpoint, query=query)
@@ -416,10 +419,12 @@ class AnalysisExporter:
         entry["details_file"] = details_output
         files_output = f"components/files/{prefix}.json"
         component_files = self.export_paged(
-            details_endpoint + "/files",
-            "files",
-            files_output,
-            query={"page_size": 200, "order_by": "change_frequency"},
+            PagedExportSpec(
+                details_endpoint + "/files",
+                "files",
+                files_output,
+                query={"page_size": 200, "order_by": "change_frequency"},
+            )
         )
         if component_files is not None:
             entry["files_file"] = files_output
@@ -436,13 +441,15 @@ class AnalysisExporter:
 
     def write_report(self, analysis: Json, files: Json | None) -> None:
         report = build_markdown_report(
-            analysis=analysis,
-            files=files,
-            counts=self.counts,
-            unavailable=self.unavailable,
-            component_index=self.component_index,
-            scope_preflight=self.scope_preflight,
-            pagination=self.pagination,
+            ReportData(
+                analysis=analysis,
+                files=files,
+                counts=self.counts,
+                unavailable=self.unavailable,
+                component_index=self.component_index,
+                scope_preflight=self.scope_preflight,
+                pagination=self.pagination,
+            )
         )
         (self.output_dir / "report.md").write_text(report, encoding="utf-8")
 

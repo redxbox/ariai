@@ -9,6 +9,12 @@ import urllib.parse
 from codescene_test_support import cs, make_client, make_exporter, response
 
 
+def export_paged(exporter, endpoint, key, relative_output, **kwargs):
+    return exporter.export_paged(
+        cs.PagedExportSpec(endpoint, key, relative_output, **kwargs)
+    )
+
+
 class PagedExportTests(unittest.TestCase):
     def test_all_pages_and_item_fields_are_preserved(self) -> None:
         def handler(request):
@@ -27,7 +33,7 @@ class PagedExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
             exporter = make_exporter(client, output)
-            result = exporter.export_paged(
+            result = export_paged(exporter,
                 "/projects/7/analyses/11/files",
                 "files",
                 "files.json",
@@ -56,7 +62,7 @@ class PagedExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             exporter = make_exporter(client, Path(directory))
             with self.assertRaises(cs.CodeSceneError):
-                exporter.export_paged(
+                export_paged(exporter,
                     "/projects/7/analyses/11/files",
                     "files",
                     "files.json",
@@ -74,7 +80,7 @@ class PagedExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             exporter = make_exporter(client, Path(directory))
             with self.assertRaisesRegex(cs.CodeSceneError, "returned page 1"):
-                exporter.export_paged(
+                export_paged(exporter,
                     "/projects/7/analyses/11/files",
                     "files",
                     "files.json",
@@ -99,12 +105,12 @@ class PagedExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
             exporter = make_exporter(client, output)
-            regular = exporter.export_paged(
+            regular = export_paged(exporter,
                 "/projects/7/analyses/11/technical-debt",
                 "result",
                 "technical-debt.json",
             )
-            targets = exporter.export_paged(
+            targets = export_paged(exporter,
                 "/projects/7/analyses/11/technical-debt",
                 "result",
                 "technical-debt-refactoring-targets.json",
@@ -152,7 +158,7 @@ class PagedExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
             exporter = make_exporter(client, output)
-            result = exporter.export_paged(
+            result = export_paged(exporter,
                 "/projects/7/analyses/11/technical-debt",
                 "result",
                 "technical-debt.json",

@@ -1,6 +1,7 @@
 """Markdown summary rendering for CodeScene full-scan artifacts."""
 
 from collections import Counter
+from dataclasses import dataclass
 from typing import Any
 
 Json = Any
@@ -16,6 +17,19 @@ COUNT_KEYS = (
     "technical-debt-refactoring-targets",
 )
 SUMMARY_KEYS = ("commits", "entities", "change_entities", "authors_count", "active_authors_count")
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReportData:
+    """Inputs for the human-readable index; JSON remains authoritative."""
+
+    analysis: Json
+    files: Json | None
+    counts: dict[str, int]
+    unavailable: list[dict[str, Any]]
+    component_index: list[dict[str, Any]]
+    scope_preflight: Json = None
+    pagination: dict[str, dict[str, Any]] | None = None
 
 
 def _analysis_header(analysis: Json) -> list[str]:
@@ -323,19 +337,10 @@ def _report_footer() -> list[str]:
     ]
 
 
-def build_markdown_report(
-    *,
-    analysis: Json,
-    files: Json | None,
-    counts: dict[str, int],
-    unavailable: list[dict[str, Any]],
-    component_index: list[dict[str, Any]],
-    scope_preflight: Json = None,
-    pagination: dict[str, dict[str, Any]] | None = None,
-) -> str:
+def build_markdown_report(data: ReportData) -> str:
     """Build a concise index; the JSON files remain the authoritative full export."""
-    analysis = analysis if isinstance(analysis, dict) else {}
-    pagination = pagination or {}
+    analysis = data.analysis if isinstance(data.analysis, dict) else {}
+    pagination = data.pagination or {}
     incomplete_pagination = [
         item
         for item in pagination.values()
@@ -343,16 +348,16 @@ def build_markdown_report(
         or item.get("exported_page_count") != item.get("max_pages")
     ]
     sections = (
-        _report_header(analysis, scope_preflight, unavailable, incomplete_pagination),
+        _report_header(analysis, data.scope_preflight, data.unavailable, incomplete_pagination),
         _report_metrics(analysis),
-        _report_counts(counts, analysis.get("summary") or {}),
+        _report_counts(data.counts, analysis.get("summary") or {}),
         _report_pagination(pagination),
         _report_revisions(analysis),
         _report_file_summary(analysis),
-        _report_file_health(files),
-        _report_violations(files),
-        _report_components(component_index),
-        _report_unavailable(unavailable),
+        _report_file_health(data.files),
+        _report_violations(data.files),
+        _report_components(data.component_index),
+        _report_unavailable(data.unavailable),
         _report_footer(),
     )
     return "\n".join(line for section in sections for line in section)
@@ -374,6 +379,10 @@ def markdown_text(value: Json) -> str:
 
 
 def markdown_value(value: Json) -> str:
-    if value is None or value == "-" or value == "":
+    if value is None:
+        return "—"
+    if value == "-":
+        return "—"
+    if value == "":
         return "—"
     return markdown_text(value)

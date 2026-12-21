@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from codescene_analysis import (
     ACTIVE_ANALYSIS_STATUSES,
     FAILURE_ANALYSIS_STATUSES,
+    PollingOptions,
     latest_analysis,
     verify_full_code_health_scope,
     wait_for_new_analysis,
@@ -42,8 +43,13 @@ from codescene_common import (
     utc_now,
     write_json,
 )
-from codescene_exporter import AnalysisExporter, _PagedExportState, write_artifact_readme
-from codescene_report import build_markdown_report
+from codescene_exporter import (
+    AnalysisExporter,
+    PagedExportSpec,
+    _PagedExportState,
+    write_artifact_readme,
+)
+from codescene_report import ReportData, build_markdown_report
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -73,26 +79,76 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = parse_args(argv)
-    output_dir: Path = args.output
+def _prepare_output_dir(output_dir: Path) -> Path:
     if output_dir.exists() and any(output_dir.iterdir()):
         raise CodeSceneError(f"Output directory is not empty: {output_dir}")
     output_dir.mkdir(parents=True, exist_ok=True)
-    started_at = utc_now()
+    return output_dir
 
+
+def _project_id_from_environment() -> int:
     project_id_text = os.environ.get("CODESCENE_PROJECT_ID", "")
     try:
-        project_id = int(project_id_text)
+        return int(project_id_text)
     except ValueError as error:
         raise CodeSceneError("CODESCENE_PROJECT_ID must be a positive integer") from error
-    client = CodeSceneClient(
+
+
+def _client_for_args(args: argparse.Namespace, project_id: int) -> CodeSceneClient:
+    return CodeSceneClient(
         os.environ.get("CODESCENE_API_URL", ""),
         os.environ.get("CODESCENE_TOKEN", ""),
         project_id,
         allow_insecure_http=args.allow_insecure_http,
     )
 
+
+def _write_trigger_response(response: ApiResponse, output_dir: Path) -> None:
+    if response.raw_body:
+        suffix = ".json" if isinstance(response.data, (dict, list)) else ".txt"
+        (output_dir / ("trigger-response" + suffix)).write_bytes(response.raw_body)
+
+
+def _trigger_analysis(
+    client: CodeSceneClient,
+    args: argparse.Namespace,
+    output_dir: Path,
+    previous_id: str | None,
+) -> tuple[str, Json]:
+    response = client.request(
+        "POST",
+        client.project_path + "/run-analysis",
+        expected=(200, 201, 202, 204),
+    )
+    _write_trigger_response(response, output_dir)
+    return wait_for_new_analysis(
+        client,
+        previous_id,
+        output_dir,
+        PollingOptions(
+            timeout_minutes=args.timeout_minutes,
+            poll_interval=args.poll_interval,
+        ),
+    )
+
+
+def _latest_analysis_for_export(
+    client: CodeSceneClient,
+    previous: Json,
+    previous_id: str | None,
+) -> tuple[str, Json]:
+    if previous is None or previous_id is None:
+        raise CodeSceneError("No completed analysis exists to export")
+    project = client.request("GET", client.project_path).data
+    return previous_id, project
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    output_dir = _prepare_output_dir(args.output)
+    started_at = utc_now()
+    project_id = _project_id_from_environment()
+    client = _client_for_args(args, project_id)
     scope_preflight = verify_full_code_health_scope(
         client,
         output_dir,
@@ -100,28 +156,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     previous = latest_analysis(client)
     previous_id = analysis_id_of(previous)
-    trigger_response: ApiResponse | None = None
     if args.trigger:
-        trigger_response = client.request(
-            "POST",
-            client.project_path + "/run-analysis",
-            expected=(200, 201, 202, 204),
-        )
-        if trigger_response.raw_body:
-            suffix = ".json" if isinstance(trigger_response.data, (dict, list)) else ".txt"
-            (output_dir / ("trigger-response" + suffix)).write_bytes(trigger_response.raw_body)
-        analysis_id, project = wait_for_new_analysis(
-            client,
-            previous_id,
-            output_dir,
-            timeout_minutes=args.timeout_minutes,
-            poll_interval=args.poll_interval,
-        )
+        analysis_id, project = _trigger_analysis(client, args, output_dir, previous_id)
     else:
-        if previous is None or previous_id is None:
-            raise CodeSceneError("No completed analysis exists to export")
-        analysis_id = previous_id
-        project = client.request("GET", client.project_path).data
+        analysis_id, project = _latest_analysis_for_export(client, previous, previous_id)
 
     exporter = AnalysisExporter(
         client,

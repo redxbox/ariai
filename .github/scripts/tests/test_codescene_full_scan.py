@@ -6,9 +6,13 @@ import unittest
 from codescene_test_support import cs
 
 
+def build_report(**kwargs):
+    return cs.build_markdown_report(cs.ReportData(**kwargs))
+
+
 class MarkdownReportTests(unittest.TestCase):
     def test_scope_and_incomplete_export_warnings_are_preserved(self) -> None:
-        report = cs.build_markdown_report(
+        report = build_report(
             analysis={"id": 11, "name": "AriAi"},
             files={"files": []},
             counts={},
@@ -32,7 +36,7 @@ class MarkdownReportTests(unittest.TestCase):
         self.assertIn("## Unavailable endpoints", report)
 
     def test_health_sorting_and_violation_counts_are_preserved(self) -> None:
-        report = cs.build_markdown_report(
+        report = build_report(
             analysis={"id": 11},
             files={
                 "files": [
@@ -66,7 +70,7 @@ class MarkdownReportTests(unittest.TestCase):
         self.assertIn("| files | 2 |", report)
 
     def test_markdown_values_are_escaped_and_empty_sections_are_omitted(self) -> None:
-        report = cs.build_markdown_report(
+        report = build_report(
             analysis={
                 "id": 11,
                 "analysis_repo_revisions": [{"repo": "a|b", "revision": "x\ny"}],
@@ -86,7 +90,7 @@ class MarkdownReportTests(unittest.TestCase):
         self.assertTrue(report.endswith("\n"))
 
     def test_non_dict_analysis_and_missing_files_still_produce_an_index(self) -> None:
-        report = cs.build_markdown_report(
+        report = build_report(
             analysis=None,
             files=None,
             counts={},

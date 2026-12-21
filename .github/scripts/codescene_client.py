@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import json
 import re
 import time
@@ -18,13 +19,17 @@ from codescene_common import (
     TransportRequest,
     TransportResponse,
 )
+from codescene_url import normalize_api_url
 
 RETRYABLE_STATUSES = {429, 500, 502, 503, 504}
+
 
 class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Do not forward the Authorization header to a redirect destination."""
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    def redirect_request(self, *_args):
+        """Ignore all redirect metadata; urllib only needs the None result."""
+
         return None
 
 
@@ -55,34 +60,34 @@ class UrllibTransport:
             )
 
 
+@dataclass(eq=False, repr=False)
 class CodeSceneClient:
-    def __init__(
-        self,
-        api_url: str,
-        token: str,
-        project_id: int,
-        *,
-        transport: Any = None,
-        sleep: Callable[[float], None] = time.sleep,
-        max_attempts: int = 4,
-        request_timeout: float = 60,
-        allow_insecure_http: bool = False,
-    ) -> None:
-        if not token:
+    """Authenticated client with injectable transport and retry policy."""
+
+    api_url: str
+    token: str
+    project_id: int
+    transport: Any = field(default=None, kw_only=True)
+    sleep: Callable[[float], None] = field(default=time.sleep, kw_only=True)
+    max_attempts: int = field(default=4, kw_only=True)
+    request_timeout: float = field(default=60, kw_only=True)
+    allow_insecure_http: bool = field(default=False, kw_only=True, repr=False)
+    project_path: str = field(init=False)
+
+    def __post_init__(self) -> None:
+        if not self.token:
             raise CodeSceneError("CODESCENE_TOKEN is required; do not put it in the repository")
-        if project_id <= 0:
+        if self.project_id <= 0:
             raise CodeSceneError("CODESCENE_PROJECT_ID must be a positive integer")
-        if max_attempts < 1:
+        if self.max_attempts < 1:
             raise ValueError("max_attempts must be at least 1")
 
-        self.api_url = normalize_api_url(api_url, allow_insecure_http=allow_insecure_http)
-        self.token = token
-        self.project_id = project_id
-        self.project_path = f"/projects/{project_id}"
-        self.transport = transport or UrllibTransport()
-        self.sleep = sleep
-        self.max_attempts = max_attempts
-        self.request_timeout = request_timeout
+        self.api_url = normalize_api_url(
+            self.api_url,
+            allow_insecure_http=self.allow_insecure_http,
+        )
+        self.project_path = f"/projects/{self.project_id}"
+        self.transport = self.transport or UrllibTransport()
 
     def request(
         self,
@@ -94,6 +99,25 @@ class CodeSceneClient:
     ) -> ApiResponse:
         if not path.startswith("/"):
             raise ValueError("API paths must start with '/'")
+        request = self._transport_request(method, path, query)
+        for attempt in range(self.max_attempts):
+            try:
+                raw = self.transport.send(request)
+            except (urllib.error.URLError, TimeoutError, OSError) as error:
+                self._handle_transport_error(error, method, path, attempt)
+                continue
+            if self._should_retry(raw, attempt):
+                self.sleep(self._retry_delay(raw, attempt))
+                continue
+            return self._api_response(raw, method, path, expected)
+        raise AssertionError("retry loop exhausted unexpectedly")
+
+    def _transport_request(
+        self,
+        method: str,
+        path: str,
+        query: dict[str, Any] | None,
+    ) -> TransportRequest:
         url = self.api_url + path
         if query:
             url += "?" + urllib.parse.urlencode(query)
@@ -104,36 +128,41 @@ class CodeSceneClient:
         }
         if method == "POST":
             headers["Content-Type"] = "application/json"
+        return TransportRequest(
+            method=method,
+            url=url,
+            headers=headers,
+            timeout=self.request_timeout,
+        )
 
-        for attempt in range(self.max_attempts):
-            try:
-                raw = self.transport.send(
-                    TransportRequest(
-                        method=method,
-                        url=url,
-                        headers=headers,
-                        timeout=self.request_timeout,
-                    )
-                )
-            except (urllib.error.URLError, TimeoutError, OSError) as error:
-                if attempt + 1 >= self.max_attempts:
-                    raise CodeSceneError(f"{method} {path} failed: {error}") from error
-                self.sleep(min(2**attempt, 10))
-                continue
+    def _handle_transport_error(
+        self,
+        error: OSError,
+        method: str,
+        path: str,
+        attempt: int,
+    ) -> None:
+        if attempt + 1 >= self.max_attempts:
+            raise CodeSceneError(f"{method} {path} failed: {error}") from error
+        self.sleep(min(2**attempt, 10))
 
-            if raw.status in RETRYABLE_STATUSES and attempt + 1 < self.max_attempts:
-                self.sleep(self._retry_delay(raw, attempt))
-                continue
+    def _should_retry(self, response: TransportResponse, attempt: int) -> bool:
+        return response.status in RETRYABLE_STATUSES and attempt + 1 < self.max_attempts
 
-            # Redact even a server-echoed token before data can reach an artifact.
-            safe_body = raw.body.replace(self.token.encode("utf-8"), b"***")
-            data = self._decode_body(safe_body)
-            if raw.status not in expected:
-                body = self._safe_error_body(safe_body)
-                raise ApiError(method, path, raw.status, body)
-            return ApiResponse(status=raw.status, data=data, raw_body=safe_body)
-
-        raise AssertionError("retry loop exhausted unexpectedly")
+    def _api_response(
+        self,
+        raw: TransportResponse,
+        method: str,
+        path: str,
+        expected: tuple[int, ...],
+    ) -> ApiResponse:
+        # Redact even a server-echoed token before data can reach an artifact.
+        safe_body = raw.body.replace(self.token.encode("utf-8"), b"***")
+        data = self._decode_body(safe_body)
+        if raw.status not in expected:
+            body = self._safe_error_body(safe_body)
+            raise ApiError(method, path, raw.status, body)
+        return ApiResponse(status=raw.status, data=data, raw_body=safe_body)
 
     @staticmethod
     def _retry_delay(response: TransportResponse, attempt: int) -> float:
@@ -156,30 +185,3 @@ class CodeSceneClient:
         text = body.decode("utf-8", errors="replace")
         text = text.replace(self.token, "***")
         return re.sub(r"\s+", " ", text).strip()[:1000]
-
-
-def normalize_api_url(value: str, *, allow_insecure_http: bool = False) -> str:
-    """Return an HTTPS API v2 base URL, accepting a server root as a shortcut."""
-
-    value = (value or "").strip().rstrip("/")
-    if not value:
-        raise CodeSceneError(
-            "CODESCENE_API_URL is required (for example https://api.codescene.io/v2 "
-            "or https://codescene.example.com/api/v2)"
-        )
-    parsed = urllib.parse.urlsplit(value)
-    if parsed.scheme not in {"https", "http"} or not parsed.netloc:
-        raise CodeSceneError("CODESCENE_API_URL must be an absolute HTTP(S) URL")
-    if parsed.scheme == "http" and not allow_insecure_http:
-        raise CodeSceneError("HTTPS is required so the CodeScene token is not sent in clear text")
-    if parsed.username or parsed.password:
-        raise CodeSceneError("CODESCENE_API_URL must not contain credentials")
-    if parsed.query or parsed.fragment:
-        raise CodeSceneError("CODESCENE_API_URL must not contain a query or fragment")
-
-    path = parsed.path.rstrip("/")
-    if not path:
-        path = "/v2" if parsed.hostname == "api.codescene.io" else "/api/v2"
-    if not path.endswith("/v2"):
-        raise CodeSceneError("CODESCENE_API_URL must end in /v2 or /api/v2")
-    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
