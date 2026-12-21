@@ -3,6 +3,21 @@ package com.ariai.app.data.repository
 import com.ariai.app.data.local.*
 import com.ariai.app.data.models.*
 
+private inline fun <T> mapRowOrFallback(
+    label: String,
+    fallback: () -> T,
+    block: () -> T
+): T {
+    return try {
+        block()
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        com.ariai.app.util.AppLog.warn(e, label)
+        fallback()
+    }
+}
+
 // Mappers with safety
 /** OAuth2 settings when every required endpoint, client id and scope list is present and valid. */
 private fun ProviderEntity.oauthConfigOrNull(): OAuth2Config? {
@@ -26,24 +41,14 @@ private fun ProviderEntity.oauthConfigOrNull(): OAuth2Config? {
 
 /** Stored provider type, or the generic OpenAI-compatible type when the stored value is unknown. */
 private fun ProviderEntity.providerTypeOrDefault(): ProviderType {
-    return try {
+    return mapRowOrFallback("provider type", { ProviderType.OPENAI_COMPATIBLE }) {
         ProviderType.valueOf(type)
-    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-        throw cancelled
-    } catch (e: Exception) {
-        com.ariai.app.util.AppLog.warn(e, "provider type")
-        ProviderType.OPENAI_COMPATIBLE
     }
 }
 
 private fun parseHeadersOrEmpty(decryptedHeaders: String?): Map<String, String> {
-    return try {
+    return mapRowOrFallback("custom headers parse", { emptyMap() }) {
         Converters().toStringMap(decryptedHeaders.orEmpty())
-    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-        throw cancelled
-    } catch (e: Exception) {
-        com.ariai.app.util.AppLog.warn(e, "custom headers parse")
-        emptyMap()
     }
 }
 
@@ -74,7 +79,10 @@ internal fun ProviderEntity.toModel(): Provider {
     val providerConfigNeedsReentry = providerConfigNeedsReentry(decryptedHeaders, decryptedBody, decryptedModels)
     val providerType = providerTypeOrDefault()
     val safeModelsJson = safeModelsJson(decryptedModels)
-    return try {
+    return mapRowOrFallback(
+        "provider toModel",
+        { fallbackProvider(decryptedKey, apiKeyNeedsReentry, providerConfigNeedsReentry) }
+    ) {
         Provider(
             id = id,
             name = name,
@@ -93,11 +101,6 @@ internal fun ProviderEntity.toModel(): Provider {
             oauthStateNeedsReentry = oauthStateNeedsReentry,
             models = modelsWithDefaults(safeModelsJson, providerType)
         )
-    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-        throw cancelled
-    } catch (e: Exception) {
-        com.ariai.app.util.AppLog.warn(e, "provider toModel")
-        fallbackProvider(decryptedKey, apiKeyNeedsReentry, providerConfigNeedsReentry)
     }
 }
 
@@ -157,13 +160,8 @@ internal fun Provider.toEntity(): ProviderEntity {
 }
 
 private fun serializeHeaders(headers: Map<String, String>): String {
-    return try {
+    return mapRowOrFallback("custom headers serialize", { "" }) {
         Converters().fromStringMap(headers)
-    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-        throw cancelled
-    } catch (e: Exception) {
-        com.ariai.app.util.AppLog.warn(e, "custom headers serialize")
-        ""
     }
 }
 
@@ -226,17 +224,14 @@ internal fun MessageEntity.storagePaths(): Set<String> {
 /** Loads the bytes of a stored attachment so a model can receive it. */
 internal fun Attachment.hydrated(): Attachment {
     if (base64Data != null || uri == null) return this
-    return try {
+    return mapRowOrFallback("attachment hydrate", { this }) {
         val bytes = java.io.File(uri).readBytes()
         copy(base64Data = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
-    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) {
-        com.ariai.app.util.AppLog.warn(e, "attachment hydrate")
-        this
     }
 }
 
 private fun parseAttachments(json: String): List<Attachment> {
-    return try {
+    return mapRowOrFallback("attachments parse", { emptyList() }) {
         val array = org.json.JSONArray(json)
         (0 until array.length()).map { i ->
             val o = array.getJSONObject(i)
@@ -249,11 +244,6 @@ private fun parseAttachments(json: String): List<Attachment> {
                 textContent = o.optString("textContent").ifBlank { null }
             )
         }
-    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-        throw cancelled
-    } catch (e: Exception) {
-        com.ariai.app.util.AppLog.warn(e, "attachments parse")
-        emptyList()
     }
 }
 
@@ -273,7 +263,10 @@ private fun List<Attachment>.toJson(): String {
 }
 
 internal fun MessageEntity.toModel(): ChatMessage {
-    return try {
+    return mapRowOrFallback(
+        "message toModel",
+        { ChatMessage(id = id, chatId = chatId, role = MessageRole.USER, content = content, timestamp = timestamp) }
+    ) {
         ChatMessage(
             id = id,
             chatId = chatId,
@@ -290,11 +283,6 @@ internal fun MessageEntity.toModel(): ChatMessage {
             attachments = parseAttachments(attachmentsJson),
             usage = usageOrNull()
         )
-    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-        throw cancelled
-    } catch (e: Exception) {
-        com.ariai.app.util.AppLog.warn(e, "message toModel")
-        ChatMessage(id = id, chatId = chatId, role = MessageRole.USER, content = content, timestamp = timestamp)
     }
 }
 
