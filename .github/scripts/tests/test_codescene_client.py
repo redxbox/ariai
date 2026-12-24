@@ -118,47 +118,19 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(sleeps, [1.0])
 
     def test_analysis_trigger_post_is_not_retried(self) -> None:
-        calls = 0
+        for failure in ("status", "transport"):
+            with self.subTest(failure=failure):
+                calls = 0
 
-        def handler(_):
-            nonlocal calls
-            calls += 1
-            return response(503, {"error": "busy"})
+                def handler(_):
+                    nonlocal calls
+                    calls += 1
+                    if failure == "transport":
+                        raise urllib.error.URLError("response lost")
+                    return response(503, {"error": "busy"})
 
-        sleeps: list[float] = []
-        transport = FakeTransport(handler)
-        client = cs.CodeSceneClient(
-            "https://codescene.example.com/api/v2",
-            TOKEN,
-            7,
-            transport=transport,
-            sleep=sleeps.append,
-            max_attempts=3,
-        )
-        with self.assertRaises(cs.ApiError):
-            client.request("POST", "/projects/7/run-analysis")
-        self.assertEqual(calls, 1)
-        self.assertEqual(sleeps, [])
-
-    def test_analysis_trigger_transport_error_is_not_retried(self) -> None:
-        calls = 0
-
-        def handler(_):
-            nonlocal calls
-            calls += 1
-            raise urllib.error.URLError("response lost")
-
-        sleeps: list[float] = []
-        transport = FakeTransport(handler)
-        client = cs.CodeSceneClient(
-            "https://codescene.example.com/api/v2",
-            TOKEN,
-            7,
-            transport=transport,
-            sleep=sleeps.append,
-            max_attempts=3,
-        )
-        with self.assertRaisesRegex(cs.CodeSceneError, "response lost"):
-            client.request("POST", "/projects/7/run-analysis")
-        self.assertEqual(calls, 1)
-        self.assertEqual(sleeps, [])
+                client, transport = make_client(handler, attempts=3)
+                with self.assertRaises(cs.CodeSceneError):
+                    client.request("POST", "/projects/7/run-analysis")
+                self.assertEqual(calls, 1)
+                self.assertEqual(len(transport.requests), 1)

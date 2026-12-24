@@ -101,20 +101,20 @@ class CodeSceneClient:
         if not path.startswith("/"):
             raise ValueError("API paths must start with '/'")
         request = self._transport_request(method, path, query)
-        attempts = self.max_attempts if method.upper() in IDEMPOTENT_METHODS else 1
-        for attempt in range(attempts):
+        for attempt in range(self._attempts_for(method)):
             try:
                 raw = self.transport.send(request)
             except (urllib.error.URLError, TimeoutError, OSError) as error:
-                if attempts == 1:
-                    raise CodeSceneError(f"{method} {path} failed: {error}") from error
                 self._handle_transport_error(error, method, path, attempt)
                 continue
-            if attempts > 1 and self._should_retry(raw, attempt):
+            if self._should_retry(raw, method, attempt):
                 self.sleep(self._retry_delay(raw, attempt))
                 continue
             return self._api_response(raw, method, path, expected)
         raise AssertionError("retry loop exhausted unexpectedly")
+
+    def _attempts_for(self, method: str) -> int:
+        return self.max_attempts if method.upper() in IDEMPOTENT_METHODS else 1
 
     def _transport_request(
         self,
@@ -146,11 +146,13 @@ class CodeSceneClient:
         path: str,
         attempt: int,
     ) -> None:
-        if attempt + 1 >= self.max_attempts:
+        if attempt + 1 >= self._attempts_for(method):
             raise CodeSceneError(f"{method} {path} failed: {error}") from error
         self.sleep(min(2**attempt, 10))
 
-    def _should_retry(self, response: TransportResponse, attempt: int) -> bool:
+    def _should_retry(self, response: TransportResponse, method: str, attempt: int) -> bool:
+        if method.upper() not in IDEMPOTENT_METHODS:
+            return False
         return response.status in RETRYABLE_STATUSES and attempt + 1 < self.max_attempts
 
     def _api_response(
