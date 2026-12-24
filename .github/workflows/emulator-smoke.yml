@@ -12,11 +12,16 @@ on:
         type: boolean
         default: false
 
+env:
+  # Emulator 37.3+ refuses -accel off unless software emulation is explicitly allowed.
+  # KVM remains preferred; this only permits the runner's TCG fallback when KVM is unavailable.
+  ANDROID_I_WANT_MY_TCG: 'yes'
+
 jobs:
   smoke:
     name: Run app walkthrough or isolated live provider test
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
 
@@ -35,12 +40,23 @@ jobs:
 
       - name: Enable KVM
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
+          if [[ -e /dev/kvm ]]; then
+            echo 'KERNEL=="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            sudo chmod 666 /dev/kvm
+            ls -l /dev/kvm
+          else
+            echo "::warning::/dev/kvm is unavailable; using the explicitly enabled TCG fallback."
+          fi
+          if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+            echo "KVM is readable and writable; hardware acceleration is available."
+          else
+            echo "::warning::KVM is not accessible; using the explicitly enabled TCG fallback."
+          fi
 
       - name: Run app on emulator
-        timeout-minutes: 33
+        timeout-minutes: 60
         uses: reactivecircus/android-emulator-runner@v2
         env:
           # Only expose the API key when a push commit message contains [live-api-test]; ordinary runs get no key.
@@ -51,6 +67,7 @@ jobs:
           ARIAI_TEST_BASE_URL: https://gen.pollinations.ai/v1
         with:
           api-level: 36
+          emulator-boot-timeout: 1500
           arch: x86_64
           target: google_apis
           profile: pixel_6
@@ -93,7 +110,7 @@ jobs:
     needs: smoke
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
 
@@ -112,17 +129,29 @@ jobs:
 
       - name: Enable KVM
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
+          if [[ -e /dev/kvm ]]; then
+            echo 'KERNEL=="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            sudo chmod 666 /dev/kvm
+            ls -l /dev/kvm
+          else
+            echo "::warning::/dev/kvm is unavailable; using the explicitly enabled TCG fallback."
+          fi
+          if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+            echo "KVM is readable and writable; hardware acceleration is available."
+          else
+            echo "::warning::KVM is not accessible; using the explicitly enabled TCG fallback."
+          fi
 
       - name: Run provider and chat UI tests
         id: provider-chat-ui-primary
         continue-on-error: true
-        timeout-minutes: 20
+        timeout-minutes: 35
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 36
+          emulator-boot-timeout: 1500
           arch: x86_64
           target: google_apis
           profile: pixel_6
@@ -143,10 +172,11 @@ jobs:
 
       - name: Retry UI tests after emulator setup failure
         if: steps.provider-chat-ui-primary.outcome == 'failure' && steps.provider-chat-ui-started.outputs.started == 'false'
-        timeout-minutes: 20
+        timeout-minutes: 35
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 36
+          emulator-boot-timeout: 1500
           arch: x86_64
           target: google_apis
           profile: pixel_6
