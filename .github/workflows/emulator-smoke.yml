@@ -12,18 +12,27 @@ on:
         type: boolean
         default: false
 
-env:
-  # Emulator 37.3+ refuses -accel off unless software emulation is explicitly allowed.
-  # KVM remains preferred; this only permits the runner's TCG fallback when KVM is unavailable.
-  ANDROID_I_WANT_MY_TCG: 'yes'
-
 jobs:
   smoke:
     name: Run app walkthrough or isolated live provider test
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
+
+      # The default 6 GiB AVD requires 7.2 GiB free. These Android-only jobs do not use
+      # the hosted .NET, Haskell, Swift, or CodeQL toolchains, so reclaim their disk first.
+      - name: Free disk space for Android emulator
+        run: |
+          echo 'Disk before removing unused hosted toolchains:'
+          df -h /
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/.ghcup \
+            /usr/share/swift \
+            /opt/hostedtoolcache/CodeQL
+          echo 'Disk after removing unused hosted toolchains:'
+          df -h /
 
       - name: Set up JDK 17
         uses: actions/setup-java@v6
@@ -40,23 +49,12 @@ jobs:
 
       - name: Enable KVM
         run: |
-          if [[ -e /dev/kvm ]]; then
-            echo 'KERNEL=="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-            sudo udevadm control --reload-rules
-            sudo udevadm trigger --name-match=kvm
-            sudo chmod 666 /dev/kvm
-            ls -l /dev/kvm
-          else
-            echo "::warning::/dev/kvm is unavailable; using the explicitly enabled TCG fallback."
-          fi
-          if [[ -r /dev/kvm && -w /dev/kvm ]]; then
-            echo "KVM is readable and writable; hardware acceleration is available."
-          else
-            echo "::warning::KVM is not accessible; using the explicitly enabled TCG fallback."
-          fi
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
 
       - name: Run app on emulator
-        timeout-minutes: 60
+        timeout-minutes: 33
         uses: reactivecircus/android-emulator-runner@v2
         env:
           # Only expose the API key when a push commit message contains [live-api-test]; ordinary runs get no key.
@@ -67,10 +65,15 @@ jobs:
           ARIAI_TEST_BASE_URL: https://gen.pollinations.ai/v1
         with:
           api-level: 36
-          emulator-boot-timeout: 1500
           arch: x86_64
           target: google_apis
           profile: pixel_6
+          # Four GiB is ample for the APKs and UI dumps; the default 6 GiB partition
+          # makes emulator 37.3 require 7.2 GiB of free host disk before it will boot.
+          disk-size: 4096M
+          pre-emulator-launch-script: |
+            df -h "$ANDROID_AVD_HOME"
+            grep '^disk.dataPartition.size=' "$ANDROID_AVD_HOME/test.avd/config.ini"
           disable-animations: true
           disable-spellchecker: true
           emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
@@ -110,9 +113,22 @@ jobs:
     needs: smoke
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
+
+      # Keep enough space for the system image and the AVD after the Gradle build.
+      - name: Free disk space for Android emulator
+        run: |
+          echo 'Disk before removing unused hosted toolchains:'
+          df -h /
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/.ghcup \
+            /usr/share/swift \
+            /opt/hostedtoolcache/CodeQL
+          echo 'Disk after removing unused hosted toolchains:'
+          df -h /
 
       - name: Set up JDK 17
         uses: actions/setup-java@v6
@@ -129,32 +145,24 @@ jobs:
 
       - name: Enable KVM
         run: |
-          if [[ -e /dev/kvm ]]; then
-            echo 'KERNEL=="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-            sudo udevadm control --reload-rules
-            sudo udevadm trigger --name-match=kvm
-            sudo chmod 666 /dev/kvm
-            ls -l /dev/kvm
-          else
-            echo "::warning::/dev/kvm is unavailable; using the explicitly enabled TCG fallback."
-          fi
-          if [[ -r /dev/kvm && -w /dev/kvm ]]; then
-            echo "KVM is readable and writable; hardware acceleration is available."
-          else
-            echo "::warning::KVM is not accessible; using the explicitly enabled TCG fallback."
-          fi
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
 
       - name: Run provider and chat UI tests
         id: provider-chat-ui-primary
         continue-on-error: true
-        timeout-minutes: 35
+        timeout-minutes: 20
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 36
-          emulator-boot-timeout: 1500
           arch: x86_64
           target: google_apis
           profile: pixel_6
+          disk-size: 4096M
+          pre-emulator-launch-script: |
+            df -h "$ANDROID_AVD_HOME"
+            grep '^disk.dataPartition.size=' "$ANDROID_AVD_HOME/test.avd/config.ini"
           disable-animations: true
           disable-spellchecker: true
           emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
@@ -172,14 +180,17 @@ jobs:
 
       - name: Retry UI tests after emulator setup failure
         if: steps.provider-chat-ui-primary.outcome == 'failure' && steps.provider-chat-ui-started.outputs.started == 'false'
-        timeout-minutes: 35
+        timeout-minutes: 20
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 36
-          emulator-boot-timeout: 1500
           arch: x86_64
           target: google_apis
           profile: pixel_6
+          disk-size: 4096M
+          pre-emulator-launch-script: |
+            df -h "$ANDROID_AVD_HOME"
+            grep '^disk.dataPartition.size=' "$ANDROID_AVD_HOME/test.avd/config.ini"
           disable-animations: true
           disable-spellchecker: true
           emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
