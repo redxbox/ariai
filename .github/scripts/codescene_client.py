@@ -22,6 +22,7 @@ from codescene_common import (
 from codescene_url import normalize_api_url
 
 RETRYABLE_STATUSES = {429, 500, 502, 503, 504}
+IDEMPOTENT_METHODS = {"GET", "HEAD", "OPTIONS", "PUT", "DELETE"}
 
 
 class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -100,13 +101,16 @@ class CodeSceneClient:
         if not path.startswith("/"):
             raise ValueError("API paths must start with '/'")
         request = self._transport_request(method, path, query)
-        for attempt in range(self.max_attempts):
+        attempts = self.max_attempts if method.upper() in IDEMPOTENT_METHODS else 1
+        for attempt in range(attempts):
             try:
                 raw = self.transport.send(request)
             except (urllib.error.URLError, TimeoutError, OSError) as error:
+                if attempts == 1:
+                    raise CodeSceneError(f"{method} {path} failed: {error}") from error
                 self._handle_transport_error(error, method, path, attempt)
                 continue
-            if self._should_retry(raw, attempt):
+            if attempts > 1 and self._should_retry(raw, attempt):
                 self.sleep(self._retry_delay(raw, attempt))
                 continue
             return self._api_response(raw, method, path, expected)

@@ -40,16 +40,40 @@ def _coerce_paged_export_spec(
     """Keep the original positional/keyword export call valid alongside specs."""
 
     if isinstance(spec, PagedExportSpec):
-        if legacy_args or legacy_kwargs:
-            raise TypeError("Pass either a PagedExportSpec or its individual fields")
-        return spec
+        return _spec_without_legacy_fields(spec, legacy_args, legacy_kwargs)
+    return _legacy_paged_export_spec(spec, legacy_args, legacy_kwargs)
+
+
+def _spec_without_legacy_fields(
+    spec: PagedExportSpec,
+    legacy_args: tuple[Any, ...],
+    legacy_kwargs: dict[str, Any],
+) -> PagedExportSpec:
+    if legacy_args or legacy_kwargs:
+        raise TypeError("Pass either a PagedExportSpec or its individual fields")
+    return spec
+
+
+def _legacy_paged_export_spec(
+    spec: str | None,
+    legacy_args: tuple[Any, ...],
+    legacy_kwargs: dict[str, Any],
+) -> PagedExportSpec:
+    endpoint = _legacy_export_endpoint(spec, legacy_kwargs)
+    if len(legacy_args) > 2:
+        raise TypeError("query and required must be keywords in the legacy call")
+    return PagedExportSpec(endpoint, *legacy_args, **legacy_kwargs)
+
+
+def _legacy_export_endpoint(
+    spec: str | None,
+    legacy_kwargs: dict[str, Any],
+) -> str:
     if spec is None:
         spec = legacy_kwargs.pop("endpoint", None)
     if not isinstance(spec, str):
         raise TypeError("export_paged requires a PagedExportSpec or an endpoint")
-    if len(legacy_args) > 2:
-        raise TypeError("query and required must be keywords in the legacy call")
-    return PagedExportSpec(spec, *legacy_args, **legacy_kwargs)
+    return spec
 
 
 @dataclass(eq=False, repr=False)

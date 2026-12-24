@@ -215,15 +215,15 @@ def wait_for_new_analysis(
     client: CodeSceneClient,
     previous_analysis_id: str | None,
     output_dir: Path,
-    options: PollingOptions | None = None,
-    **legacy_options: Any,
+    **polling_options: Any,
 ) -> tuple[str, Json]:
-    """Wait for a new terminal analysis, accepting both polling call contracts."""
+    """Wait for a new terminal analysis using the original keyword contract."""
 
+    options = polling_options.pop("options", None)
     if options is None:
         # The original public helper accepted these same fields as keywords.
-        options = PollingOptions(**legacy_options)
-    elif legacy_options:
+        options = PollingOptions(**polling_options)
+    elif polling_options:
         raise TypeError("Pass either options or polling keywords, not both")
 
     deadline = options.clock() + options.timeout_minutes * 60

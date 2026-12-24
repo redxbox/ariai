@@ -125,7 +125,7 @@ def _trigger_analysis(
         client,
         previous_id,
         output_dir,
-        PollingOptions(
+        options=PollingOptions(
             timeout_minutes=args.timeout_minutes,
             poll_interval=args.poll_interval,
         ),

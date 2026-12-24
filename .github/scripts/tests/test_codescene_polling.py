@@ -44,7 +44,7 @@ class PollingTests(unittest.TestCase):
                 client,
                 "10",
                 Path(directory),
-                cs.PollingOptions(
+                options=cs.PollingOptions(
                     timeout_minutes=1,
                     poll_interval=15,
                     clock=lambda: now[0],
@@ -70,7 +70,7 @@ class PollingTests(unittest.TestCase):
                     client,
                     "10",
                     Path(directory),
-                    cs.PollingOptions(
+                    options=cs.PollingOptions(
                         timeout_minutes=0.001,
                         poll_interval=0.01,
                         clock=lambda: now[0],
@@ -101,7 +101,7 @@ class PollingTests(unittest.TestCase):
                     client,
                     "10",
                     Path(directory),
-                    cs.PollingOptions(
+                    options=cs.PollingOptions(
                         timeout_minutes=1,
                         poll_interval=1,
                         clock=lambda: 0,
