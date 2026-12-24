@@ -70,10 +70,13 @@ jobs:
           target: google_apis
           profile: pixel_6
           # Keep the emulator's 6 GiB minimum; the cleanup above supplies the
-          # free host space required to create its userdata partition.
-          pre-emulator-launch-script: |
-            df -h "$ANDROID_AVD_HOME"
-            grep '^disk.dataPartition.size=' "$ANDROID_AVD_HOME/test.avd/config.ini"
+          # free host space required to create its userdata partition. API 36
+          # SystemUI can also miss its startup deadline with the profile's
+          # 2-core/2-GiB default under SwiftShader, so explicitly provide four
+          # cores and 4 GiB and normalize the action-appended keys before launch.
+          cores: 4
+          ram-size: 4096M
+          pre-emulator-launch-script: bash .github/scripts/configure-emulator.sh
           disable-animations: true
           disable-spellchecker: true
           emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
@@ -159,9 +162,9 @@ jobs:
           arch: x86_64
           target: google_apis
           profile: pixel_6
-          pre-emulator-launch-script: |
-            df -h "$ANDROID_AVD_HOME"
-            grep '^disk.dataPartition.size=' "$ANDROID_AVD_HOME/test.avd/config.ini"
+          cores: 4
+          ram-size: 4096M
+          pre-emulator-launch-script: bash .github/scripts/configure-emulator.sh
           disable-animations: true
           disable-spellchecker: true
           emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
@@ -186,9 +189,9 @@ jobs:
           arch: x86_64
           target: google_apis
           profile: pixel_6
-          pre-emulator-launch-script: |
-            df -h "$ANDROID_AVD_HOME"
-            grep '^disk.dataPartition.size=' "$ANDROID_AVD_HOME/test.avd/config.ini"
+          cores: 4
+          ram-size: 4096M
+          pre-emulator-launch-script: bash .github/scripts/configure-emulator.sh
           disable-animations: true
           disable-spellchecker: true
           emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
@@ -254,6 +257,7 @@ jobs:
           path: |
             instrumentation.log
             provider-build.log
+            provider-boot-logcat.txt
             app/build/reports/androidTests/connected/
           if-no-files-found: ignore
           retention-days: 7

@@ -434,6 +434,13 @@ final_process_check() {
 
 echo "::notice title=Smoke bootstrap::Waiting for emulator and installing the debug APK."
 adb wait-for-device
+echo "::notice title=Guest emulator diagnostics::Recording boot, CPU, memory, and /data before installing the APK."
+adb shell getprop sys.boot_completed || true
+adb shell getprop ro.build.version.sdk || true
+adb shell sh -c 'nproc 2>/dev/null || grep -c "^processor" /proc/cpuinfo' || true
+adb shell grep -E '^(MemTotal|MemAvailable):' /proc/meminfo || true
+adb shell df -h /data || true
+adb logcat -d -b all > "$OUT/boot-logcat.txt" || true
 adb shell pm uninstall "$PKG" >/dev/null 2>&1 || true
 adb logcat -c
 adb install -r "$APK" | tee "$OUT/install.txt"
