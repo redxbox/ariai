@@ -20,8 +20,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # The default 6 GiB AVD requires 7.2 GiB free. These Android-only jobs do not use
-      # the hosted .NET, Haskell, Swift, or CodeQL toolchains, so reclaim their disk first.
+      # API 24+ first boots require a 6 GiB userdata partition and 1.2x free host
+      # space. These Android-only jobs do not use the hosted .NET, Haskell, Swift,
+      # or CodeQL toolchains, so reclaim their disk first.
       - name: Free disk space for Android emulator
         run: |
           echo 'Disk before removing unused hosted toolchains:'
@@ -68,9 +69,8 @@ jobs:
           arch: x86_64
           target: google_apis
           profile: pixel_6
-          # Four GiB is ample for the APKs and UI dumps; the default 6 GiB partition
-          # makes emulator 37.3 require 7.2 GiB of free host disk before it will boot.
-          disk-size: 4096M
+          # Keep the emulator's 6 GiB minimum; the cleanup above supplies the
+          # free host space required to create its userdata partition.
           pre-emulator-launch-script: |
             df -h "$ANDROID_AVD_HOME"
             grep '^disk.dataPartition.size=' "$ANDROID_AVD_HOME/test.avd/config.ini"
@@ -159,7 +159,6 @@ jobs:
           arch: x86_64
           target: google_apis
           profile: pixel_6
-          disk-size: 4096M
           pre-emulator-launch-script: |
             df -h "$ANDROID_AVD_HOME"
             grep '^disk.dataPartition.size=' "$ANDROID_AVD_HOME/test.avd/config.ini"
@@ -187,7 +186,6 @@ jobs:
           arch: x86_64
           target: google_apis
           profile: pixel_6
-          disk-size: 4096M
           pre-emulator-launch-script: |
             df -h "$ANDROID_AVD_HOME"
             grep '^disk.dataPartition.size=' "$ANDROID_AVD_HOME/test.avd/config.ini"
