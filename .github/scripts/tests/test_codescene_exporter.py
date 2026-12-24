@@ -100,3 +100,35 @@ class ExporterTests(unittest.TestCase):
             self.assertTrue((output / index[0]["details_file"]).is_file())
             self.assertTrue((output / index[0]["files_file"]).is_file())
             self.assertTrue((output / index[0]["experience_file"]).is_file())
+
+    def test_repository_url_userinfo_is_redacted_from_artifact(self) -> None:
+        def handler(request):
+            return response(
+                200,
+                [
+                    {
+                        "name": "ariai",
+                        "url": "https://user:pass@example.com/org/ariai.git",
+                        "nested": {"clone": "ssh://git:secret@example.com/org/ariai.git"},
+                        "public": "https://example.com/org/ariai.git",
+                        "description": "see https://other:token@example.com/repo",
+                    }
+                ],
+            )
+
+        client, _ = make_client(handler)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            exporter = make_exporter(client, output)
+            result = exporter.export_optional("/projects/7/repositories", "repositories.json")
+            saved_text = (output / "repositories.json").read_text(encoding="utf-8")
+            saved = json.loads(saved_text)
+
+        self.assertEqual(result, saved)
+        self.assertNotIn("user:pass", saved_text)
+        self.assertNotIn("git:secret", saved_text)
+        self.assertNotIn("other:token", saved_text)
+        self.assertEqual(saved[0]["url"], "https://example.com/org/ariai.git")
+        self.assertEqual(saved[0]["nested"]["clone"], "ssh://example.com/org/ariai.git")
+        self.assertEqual(saved[0]["public"], "https://example.com/org/ariai.git")
+        self.assertEqual(saved[0]["description"], "see https://example.com/repo")

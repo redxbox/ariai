@@ -156,6 +156,32 @@ class PagedExportTests(unittest.TestCase):
         self.assertTrue(manifest["api_export_complete"])
         self.assertEqual(manifest["incomplete_exports"], [])
 
+    def test_legacy_export_arguments_match_paged_spec(self) -> None:
+        def handler(request):
+            return response(200, {"page": 1, "max_pages": 1, "files": [{"path": "a"}]})
+
+        client, _ = make_client(handler)
+        with tempfile.TemporaryDirectory() as directory:
+            exporter = make_exporter(client, Path(directory))
+            legacy = exporter.export_paged(
+                "/projects/7/analyses/11/files",
+                "files",
+                "files.json",
+                required=True,
+            )
+        client, _ = make_client(handler)
+        with tempfile.TemporaryDirectory() as directory:
+            exporter = make_exporter(client, Path(directory))
+            specified = exporter.export_paged(
+                cs.PagedExportSpec(
+                    "/projects/7/analyses/11/files",
+                    "files",
+                    "files.json",
+                    required=True,
+                )
+            )
+        self.assertEqual(legacy, specified)
+
     def test_optional_later_page_failure_is_explicitly_incomplete(self) -> None:
         def handler(request):
             parsed = urllib.parse.urlsplit(request.url)

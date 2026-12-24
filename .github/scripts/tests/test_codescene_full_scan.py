@@ -89,6 +89,32 @@ class MarkdownReportTests(unittest.TestCase):
         self.assertNotIn("## Unavailable endpoints", report)
         self.assertTrue(report.endswith("\n"))
 
+    def test_report_redacts_repository_url_userinfo(self) -> None:
+        report = cs.build_markdown_report(
+            analysis={
+                "id": 11,
+                "analysis_repo_revisions": [
+                    {"repo": "https://user:pass@example.com/org/ariai.git", "revision": "abc"}
+                ],
+            },
+            files=None,
+            counts={},
+            unavailable=[],
+            component_index=[],
+        )
+        self.assertNotIn("user:pass", report)
+        self.assertIn("https://example.com/org/ariai.git", report)
+
+    def test_legacy_report_keywords_match_report_data(self) -> None:
+        kwargs = {
+            "analysis": {"id": 11},
+            "files": None,
+            "counts": {},
+            "unavailable": [],
+            "component_index": [],
+        }
+        self.assertEqual(cs.build_markdown_report(**kwargs), build_report(**kwargs))
+
     def test_non_dict_analysis_and_missing_files_still_produce_an_index(self) -> None:
         report = build_report(
             analysis=None,

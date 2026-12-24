@@ -78,6 +78,21 @@ class PollingTests(unittest.TestCase):
                     ),
                 )
 
+    def test_legacy_polling_keywords_remain_supported(self) -> None:
+        client = PollingClient([("ok", 11, [])])
+        with tempfile.TemporaryDirectory() as directory:
+            analysis_id, project = cs.wait_for_new_analysis(
+                client,
+                "10",
+                Path(directory),
+                timeout_minutes=1,
+                poll_interval=1,
+                clock=lambda: 0,
+                sleep=lambda _: None,
+            )
+        self.assertEqual(analysis_id, "11")
+        self.assertEqual(project["analysis_status"], "ok")
+
     def test_new_analysis_errors_fail(self) -> None:
         client = PollingClient([("ok", 11, [{"description": "failed"}])])
         with tempfile.TemporaryDirectory() as directory:

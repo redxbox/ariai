@@ -4,6 +4,8 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
+from codescene_common import redact_url_userinfo
+
 Json = Any
 
 COUNT_KEYS = (
@@ -337,8 +339,18 @@ def _report_footer() -> list[str]:
     ]
 
 
-def build_markdown_report(data: ReportData) -> str:
-    """Build a concise index; the JSON files remain the authoritative full export."""
+def build_markdown_report(
+    data: ReportData | None = None,
+    **legacy_data: Any,
+) -> str:
+    """Build a concise index, accepting both report input contracts."""
+
+    if data is None:
+        # ReportData deliberately retains the original keyword field names.
+        data = ReportData(**legacy_data)
+    elif legacy_data:
+        raise TypeError("Pass either data or report fields, not both")
+
     analysis = data.analysis if isinstance(data.analysis, dict) else {}
     pagination = data.pagination or {}
     incomplete_pagination = [
@@ -360,7 +372,8 @@ def build_markdown_report(data: ReportData) -> str:
         _report_unavailable(data.unavailable),
         _report_footer(),
     )
-    return "\n".join(line for section in sections for line in section)
+    report = "\n".join(line for section in sections for line in section)
+    return redact_url_userinfo(report)
 
 
 def numeric(value: Json) -> float | None:

@@ -15,6 +15,7 @@ from codescene_common import (
     CodeSceneError,
     Json,
     analysis_id_of,
+    redact_json_urls,
     utc_now,
     write_json,
 )
@@ -29,6 +30,26 @@ class PagedExportSpec:
     relative_output: str
     query: dict[str, Any] | None = None
     required: bool = False
+
+
+def _coerce_paged_export_spec(
+    spec: PagedExportSpec | str | None,
+    legacy_args: tuple[Any, ...],
+    legacy_kwargs: dict[str, Any],
+) -> PagedExportSpec:
+    """Keep the original positional/keyword export call valid alongside specs."""
+
+    if isinstance(spec, PagedExportSpec):
+        if legacy_args or legacy_kwargs:
+            raise TypeError("Pass either a PagedExportSpec or its individual fields")
+        return spec
+    if spec is None:
+        spec = legacy_kwargs.pop("endpoint", None)
+    if not isinstance(spec, str):
+        raise TypeError("export_paged requires a PagedExportSpec or an endpoint")
+    if len(legacy_args) > 2:
+        raise TypeError("query and required must be keywords in the legacy call")
+    return PagedExportSpec(spec, *legacy_args, **legacy_kwargs)
 
 
 @dataclass(eq=False, repr=False)
@@ -170,13 +191,20 @@ class AnalysisExporter:
         except CodeSceneError as error:
             self._record_unavailable(endpoint, error)
             return None
-        write_json(self.output_dir / relative_output, response.data)
-        if isinstance(response.data, list):
+        data = redact_json_urls(response.data)
+        write_json(self.output_dir / relative_output, data)
+        if isinstance(data, list):
             count_key = Path(relative_output).with_suffix("").as_posix()
-            self.counts[count_key] = len(response.data)
-        return response.data
+            self.counts[count_key] = len(data)
+        return data
 
-    def export_paged(self, spec: PagedExportSpec) -> Json | None:
+    def export_paged(
+        self,
+        spec: PagedExportSpec | str | None = None,
+        *legacy_args: Any,
+        **legacy_kwargs: Any,
+    ) -> Json | None:
+        spec = _coerce_paged_export_spec(spec, legacy_args, legacy_kwargs)
         endpoint = spec.endpoint
         key = spec.key
         relative_output = spec.relative_output
