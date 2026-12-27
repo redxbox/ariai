@@ -8,6 +8,9 @@ exec > >(tee -a "$LOG") 2>&1
 echo "Starting connected UI tests at $(date -Is)"
 echo "Working directory: $PWD"
 adb devices -l || true
+# Use the same measured startup gate as the walkthrough; do not rely on
+# Gradle startup time as an accidental emulator warm-up delay.
+python3 .github/scripts/emulator_ready.py --output-dir provider-ready-out
 display_size="$(adb shell wm size)"
 display_density="$(adb shell wm density)"
 printf '%s\n%s\n' "$display_size" "$display_density"

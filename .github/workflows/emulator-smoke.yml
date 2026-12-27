@@ -282,6 +282,7 @@ jobs:
             instrumentation.log
             provider-build.log
             provider-boot-logcat.txt
+            provider-ready-out/
             app/build/reports/androidTests/connected/
           if-no-files-found: ignore
           retention-days: 7
