@@ -72,15 +72,17 @@ jobs:
         with:
           api-level: 36
           arch: x86_64
-          target: google_apis
+          # These deterministic UI tests do not require Google Play services.
+          # The AOSP image avoids the GMS startup load seen in hosted logcat.
+          target: default
           profile: pixel_6
           # Keep the emulator's 6 GiB minimum; the cleanup above supplies the
           # free host space required to create its userdata partition.
-          # Keep the base-compatible 2-core/2-GiB configuration: the hosted
+          # Keep the measured/base-compatible 2-core/2560-MiB configuration: the hosted
           # runner exposes 2 CPUs and 8 GiB, so larger values overcommit it.
           # Normalize the action-appended keys and verify the disk minimum.
           cores: 2
-          ram-size: 2048M
+          ram-size: 2560M
           pre-emulator-launch-script: bash .github/scripts/configure-emulator.sh
           disable-animations: true
           disable-spellchecker: true
@@ -173,10 +175,10 @@ jobs:
         with:
           api-level: 36
           arch: x86_64
-          target: google_apis
+          target: default
           profile: pixel_6
           cores: 2
-          ram-size: 2048M
+          ram-size: 2560M
           pre-emulator-launch-script: bash .github/scripts/configure-emulator.sh
           disable-animations: true
           disable-spellchecker: true
@@ -200,10 +202,10 @@ jobs:
         with:
           api-level: 36
           arch: x86_64
-          target: google_apis
+          target: default
           profile: pixel_6
           cores: 2
-          ram-size: 2048M
+          ram-size: 2560M
           pre-emulator-launch-script: bash .github/scripts/configure-emulator.sh
           disable-animations: true
           disable-spellchecker: true

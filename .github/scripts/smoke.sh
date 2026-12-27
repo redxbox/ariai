@@ -365,11 +365,12 @@ capture_failure() {
   adb shell cat /data/anr/traces.txt > "$OUT/failure-${STEP_NO}-traces.txt" 2>/dev/null || true
   echo "::notice title=Failure ANR diagnostics::Events, lastanr, and available traces are captured for $label."
   grep -E 'am_anr|am_crash|ANR in|failed to complete startup' "$OUT/failure-${STEP_NO}-events.txt" | tail -20 || true
-  grep -E -A25 -B3 'ANR in|am_anr|FATAL EXCEPTION' "$OUT/failure-${STEP_NO}-logcat.txt" | tail -120 || true
+  grep -E -A30 -B2 'ANR in (com.android.systemui|com.ariai.app)|am_anr.*(com.android.systemui|com.ariai.app)|FATAL EXCEPTION' "$OUT/failure-${STEP_NO}-logcat.txt" | head -160 || true
+  grep -E 'ANR in |am_anr' "$OUT/failure-${STEP_NO}-logcat.txt" | tail -20 || true
   head -80 "$OUT/failure-${STEP_NO}-lastanr.txt" || true
   head -160 "$OUT/failure-${STEP_NO}-traces.txt" || true
   local relevant activity
-  relevant="$(grep -E 'FATAL EXCEPTION|ANR in|isn.t responding|com\.ariai\.app' "$OUT/failure-${STEP_NO}-logcat.txt" | tail -25 | tr '\n' ' ' | cut -c1-1200 || true)"
+  relevant="$(grep -E 'FATAL EXCEPTION|ANR in|am_anr|failed to complete startup' "$OUT/failure-${STEP_NO}-logcat.txt" | tail -25 | tr '\n' ' ' | cut -c1-1200 || true)"
   activity="$(adb shell dumpsys activity activities 2>/dev/null | grep -m1 -E 'topResumedActivity|mResumedActivity' | cut -c1-500 || true)"
   if [[ -n "$relevant" ]]; then echo "::error title=Failure logcat::$relevant"; fi
   if [[ -n "$activity" ]]; then echo "::error title=Foreground activity after failure::$activity"; fi
