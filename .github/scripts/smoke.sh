@@ -559,27 +559,66 @@ expect_text "Compress history"
 expect_text "Extensions"
 shot 12-attachment-sheet
 
-# Exercise the Android photo picker, document picker and camera intent; the document picker uses
-# the UI hierarchy file created by this smoke run, so no user data is accessed.
+# Exercise the Android photo picker, document picker and camera intent. Create a distinct smoke-owned
+# document in public Downloads: /sdcard/ui.xml is only the UI Automator dump and is not necessarily
+# exposed as a selectable document by DocumentsUI. No user data is accessed.
 # The preceding checks leave the long attachment sheet scrolled near its bottom.
 tap_scroll_up "Photo"
 sleep 2
 shot 13-photo-picker
 dismiss_external_picker "Choose model"
 wait_for_text "Choose model" 20
+document_name="ariai-smoke-document.txt"
+document_path="/sdcard/Download/$document_name"
+cleanup_document_fixture() {
+  # Also rescan after deletion so a failed run cannot leave a stale MediaStore row behind.
+  adb shell rm -f "$document_path" >/dev/null 2>&1 || true
+  adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE \
+    -d "file://$document_path" >/dev/null 2>&1 || true
+}
+trap cleanup_document_fixture EXIT
+printf 'AriAi smoke-owned attachment\n' > "$OUT/$document_name"
+cleanup_document_fixture
+if ! adb shell mkdir -p /sdcard/Download || ! adb push "$OUT/$document_name" "$document_path"; then
+  echo "::error title=Document fixture failed::Could not create the smoke-owned document in public Downloads."
+  FAILED=1
+  capture_failure "$document_name"
+  exit 1
+fi
+if [[ "$(adb shell cat "$document_path")" != "AriAi smoke-owned attachment" ]]; then
+  echo "::error title=Document fixture failed::The pushed document content could not be verified."
+  FAILED=1
+  capture_failure "$document_name"
+  exit 1
+fi
+# Downloads can list raw shared-storage files directly; the scan also makes the fixture available
+# in Recent on images whose picker starts there. The UI assertions below remain the real check.
+adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file://$document_path" >/dev/null
+sleep 2
 tap "Add to message"
 tap "Files"
 sleep 2
 shot 14-document-picker
-tap "ui.xml"
+# ACTION_OPEN_DOCUMENT normally opens Recent on AOSP. Always choose Downloads explicitly so the
+# assertion exercises the fixture rather than depending on a picker version's initial root.
+tap_exact "Show roots"
+tap_exact "Downloads"
+sleep 2
+shot 14-document-downloads
+tap "$document_name"
+# Depending on the DocumentsUI version and selection mode, the file either returns immediately or
+# remains selected behind an Open/Select confirmation button.
 if python3 .github/scripts/ui_tap.py --assert --exact "Open" >/dev/null 2>&1; then
   shot 14-document-selected
   tap_exact "Open"
+elif python3 .github/scripts/ui_tap.py --assert --exact "Select" >/dev/null 2>&1; then
+  shot 14-document-selected
+  tap_exact "Select"
 else
   shot 14-document-selected
 fi
 wait_for_text "Choose model" 20
-expect_text "ui.xml"
+expect_text "$document_name"
 tap "Remove attachment"
 camera_handler="$(adb shell cmd package resolve-activity --brief -a android.media.action.IMAGE_CAPTURE 2>&1 | tail -n1 || true)"
 if [[ -z "$camera_handler" || "$camera_handler" == *"No activity found"* ]]; then
