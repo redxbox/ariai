@@ -14,6 +14,7 @@ mkdir -p "$OUT"
 exec > >(tee -a "$OUT/walkthrough.log") 2>&1
 FAILED=0
 STEP_NO=0
+FAILURE_NO=0
 if [[ "${ARIAI_LIVE_API_TEST:-false}" == "true" ]]; then
   echo "::notice title=Smoke bootstrap::Isolated live-research path selected; the normal UI walkthrough remains covered by ordinary emulator runs."
 else
@@ -96,7 +97,17 @@ tap() {
     expect_text "Video input is supported by Gemini providers"
     expect_text "Continue"
     tap_exact "Cancel"
-    back
+    # Cancel already dismisses the disclosure and returns to the composer.
+    # An additional Back here exits AriAi and makes the next tap hit the launcher.
+    if ! expect_absent_text "This provider may not support video"; then
+      return 1
+    fi
+    if ! wait_for_main_activity "Choose model" 3 15; then
+      echo "::error title=Video disclosure return::AriAi did not return to a stable composer after Cancel."
+      FAILED=1
+      capture_failure "Video disclosure return"
+      return 1
+    fi
   fi
   if output="$(python3 .github/scripts/ui_tap.py "$label" 2>&1)"; then
     status=0
@@ -371,23 +382,27 @@ shot() {
 
 capture_failure() {
   local label="$1"
-  local safe
+  local safe prefix
+  FAILURE_NO=$((FAILURE_NO + 1))
   safe="$(printf '%s' "$label" | tr -cs '[:alnum:]_-' '_')"
-  shot "failure-${STEP_NO}-${safe:0:40}"
-  adb_diagnostic logcat -d -b all > "$OUT/failure-${STEP_NO}-logcat.txt"
-  adb_diagnostic logcat -d -b events -v threadtime > "$OUT/failure-${STEP_NO}-events.txt"
-  adb_diagnostic shell dumpsys activity lastanr > "$OUT/failure-${STEP_NO}-lastanr.txt"
-  adb_diagnostic shell dumpsys activity activities > "$OUT/failure-${STEP_NO}-activities.txt"
-  adb_diagnostic shell ls -la /data/anr > "$OUT/failure-${STEP_NO}-anr-files.txt" 2>&1
-  adb_diagnostic shell cat /data/anr/traces.txt > "$OUT/failure-${STEP_NO}-traces.txt" 2>&1
+  # A step can fail more than once (for example, repeated ANR observations).
+  # Include a capture sequence so later diagnostics never overwrite the first.
+  prefix="failure-$(printf '%02d' "$FAILURE_NO")-step-${STEP_NO}"
+  shot "${prefix}-${safe:0:40}"
+  adb_diagnostic logcat -d -b all > "$OUT/${prefix}-logcat.txt"
+  adb_diagnostic logcat -d -b events -v threadtime > "$OUT/${prefix}-events.txt"
+  adb_diagnostic shell dumpsys activity lastanr > "$OUT/${prefix}-lastanr.txt"
+  adb_diagnostic shell dumpsys activity activities > "$OUT/${prefix}-activities.txt"
+  adb_diagnostic shell ls -la /data/anr > "$OUT/${prefix}-anr-files.txt" 2>&1
+  adb_diagnostic shell cat /data/anr/traces.txt > "$OUT/${prefix}-traces.txt" 2>&1
   echo "::notice title=Failure ANR diagnostics::Events, lastanr, activities, ANR directory, and available traces are captured for $label."
-  grep -E 'am_anr|am_crash|ANR in|failed to complete startup' "$OUT/failure-${STEP_NO}-events.txt" | tail -20 || true
-  grep -E -A30 -B2 'ANR in (com.android.systemui|com.ariai.app)|am_anr.*(com.android.systemui|com.ariai.app)|FATAL EXCEPTION' "$OUT/failure-${STEP_NO}-logcat.txt" | head -160 || true
-  grep -E 'ANR in |am_anr' "$OUT/failure-${STEP_NO}-logcat.txt" | tail -20 || true
-  head -80 "$OUT/failure-${STEP_NO}-lastanr.txt" || true
-  head -160 "$OUT/failure-${STEP_NO}-traces.txt" || true
+  grep -E 'am_anr|am_crash|ANR in|failed to complete startup' "$OUT/${prefix}-events.txt" | tail -20 || true
+  grep -E -A30 -B2 'ANR in (com.android.systemui|com.ariai.app)|am_anr.*(com.android.systemui|com.ariai.app)|FATAL EXCEPTION' "$OUT/${prefix}-logcat.txt" | head -160 || true
+  grep -E 'ANR in |am_anr' "$OUT/${prefix}-logcat.txt" | tail -20 || true
+  head -80 "$OUT/${prefix}-lastanr.txt" || true
+  head -160 "$OUT/${prefix}-traces.txt" || true
   local relevant activity
-  relevant="$(grep -E 'FATAL EXCEPTION|ANR in|am_anr|failed to complete startup' "$OUT/failure-${STEP_NO}-logcat.txt" | tail -25 | tr '\n' ' ' | cut -c1-1200 || true)"
+  relevant="$(grep -E 'FATAL EXCEPTION|ANR in|am_anr|failed to complete startup' "$OUT/${prefix}-logcat.txt" | tail -25 | tr '\n' ' ' | cut -c1-1200 || true)"
   activity="$(adb_diagnostic shell dumpsys activity activities 2>/dev/null | grep -m1 -E 'topResumedActivity|mResumedActivity' | cut -c1-500 || true)"
   if [[ -n "$relevant" ]]; then echo "::error title=Failure logcat::$relevant"; fi
   if [[ -n "$activity" ]]; then echo "::error title=Foreground activity after failure::$activity"; fi
