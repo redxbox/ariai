@@ -31,9 +31,9 @@ class UiTapTests(unittest.TestCase):
         with patch.object(
             ui_tap,
             "run_adb",
-            return_value="Physical size: 810x1800\nOverride size: 1080x2400\n",
+            return_value="Physical size: 540x1200\nOverride size: 1080x2400\n",
         ):
-            self.assertEqual(ui_tap.screen_size(), (810, 1800))
+            self.assertEqual(ui_tap.screen_size(), (540, 1200))
 
     def test_screen_size_fails_fast_when_physical_size_is_missing(self) -> None:
         with patch.object(ui_tap, "run_adb", return_value="Override size: 1080x2400\n"):
@@ -41,7 +41,7 @@ class UiTapTests(unittest.TestCase):
                 ui_tap.screen_size()
 
     def test_enabled_only_skips_disabled_confirmation_buttons(self) -> None:
-        ui_tap._SCREEN_SIZE = (810, 1800)
+        ui_tap._SCREEN_SIZE = (540, 1200)
         self.assertTrue(ui_tap.is_visible(ENABLED_XML, "Open", exact_only=True, enabled_only=True))
         self.assertEqual(
             ui_tap.locate(ENABLED_XML, "Open", exact_only=True, enabled_only=True),
@@ -51,7 +51,7 @@ class UiTapTests(unittest.TestCase):
         self.assertIsNone(ui_tap.locate(DISABLED_XML, "Open", exact_only=True, enabled_only=True))
 
     def test_enabled_filter_is_opt_in_for_existing_callers(self) -> None:
-        ui_tap._SCREEN_SIZE = (810, 1800)
+        ui_tap._SCREEN_SIZE = (540, 1200)
         self.assertTrue(ui_tap.is_visible(DISABLED_XML, "Open", exact_only=True))
 
     def test_anr_detection_distinguishes_dialog_from_ordinary_text(self) -> None:

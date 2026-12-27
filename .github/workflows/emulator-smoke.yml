@@ -89,7 +89,7 @@ jobs:
           pre-emulator-launch-script: bash .github/scripts/configure-emulator.sh
           disable-animations: true
           disable-spellchecker: true
-          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -skin 810x1800
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -skin 540x1200
           script: |
             timeout --signal=TERM --kill-after=15s 28m bash .github/scripts/smoke.sh
 
@@ -191,7 +191,7 @@ jobs:
           pre-emulator-launch-script: bash .github/scripts/configure-emulator.sh
           disable-animations: true
           disable-spellchecker: true
-          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -skin 810x1800
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -skin 540x1200
           script: bash .github/scripts/provider-chat-ui-tests.sh
 
       - name: Check whether the provider UI test script started
@@ -218,7 +218,7 @@ jobs:
           pre-emulator-launch-script: bash .github/scripts/configure-emulator.sh
           disable-animations: true
           disable-spellchecker: true
-          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -skin 810x1800
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -skin 540x1200
           script: bash .github/scripts/provider-chat-ui-tests.sh
 
       - name: Fail on provider/chat UI test failures

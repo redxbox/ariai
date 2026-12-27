@@ -81,6 +81,7 @@ class EmulatorReadiness:
 
     SYSTEM_ANR_MARKERS = (
         "com.android.systemui",
+        "com.android.phone",
         "com.android.launcher",
         "nexuslauncher",
         "com.android.process.media",
@@ -244,7 +245,15 @@ class EmulatorReadiness:
                 raise ReadinessError("Cannot establish a device-clock baseline for ANR inspection")
             return
         result = self.adb.run(
-            "logcat", "-d", "-b", "events", "-v", "epoch", "-t", "120", timeout=20
+            # A numeric ``-t 120`` means the last 120 lines, not 120 seconds;
+            # a busy boot can push an ANR out of that tail before the first poll.
+            # Use an explicit device-time window instead.  Naming the base format
+            # as well as the epoch modifier also avoids ANDROID_PRINTF_LOG changes.
+            "logcat", "-d", "-b", "events",
+            "-v", "threadtime", "-v", "epoch",
+            "-T", f"{self.started_epoch}.000",
+            "am_anr:I", "*:S",
+            timeout=20,
         )
         if not result.ok:
             if required:
@@ -258,7 +267,9 @@ class EmulatorReadiness:
                 continue
             match = re.match(r"\s*(\d+(?:\.\d+)?)\s+", line)
             if match is None:
-                continue
+                raise ReadinessError(
+                    f"Could not parse the timestamp of a system ANR event: {line.strip()}"
+                )
             epoch = float(match.group(1))
             if epoch < self.started_epoch - 1:
                 continue

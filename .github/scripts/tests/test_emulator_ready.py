@@ -132,6 +132,35 @@ class EmulatorReadinessTests(unittest.TestCase):
                 readiness.run()
             self.assertTrue((Path(directory) / "readiness-failure-events.txt").is_file())
 
+    def test_event_inspection_uses_device_time_window_not_last_120_lines(self) -> None:
+        # AOSP pads epoch seconds to 19 columns and includes milliseconds.
+        event = "             1001.774 645 2037 I am_anr  : [0,995,com.android.phone,818,executing service]\n"
+        with tempfile.TemporaryDirectory() as directory:
+            readiness = self.readiness(directory, make_handler(events=event))
+            with self.assertRaisesRegex(ReadinessError, "New system ANR"):
+                readiness.run()
+            event_calls = [
+                call for call in readiness.adb.calls
+                if call[0][:4] == ("logcat", "-d", "-b", "events")
+                and "epoch" in call[0]
+            ]
+            self.assertTrue(event_calls)
+            for args, _timeout in event_calls:
+                self.assertNotIn("-t", args)
+                self.assertEqual(args[args.index("-T") + 1], "1000.000")
+                self.assertEqual(
+                    [args[index + 1] for index, value in enumerate(args) if value == "-v"],
+                    ["threadtime", "epoch"],
+                )
+                self.assertEqual(args[-2:], ("am_anr:I", "*:S"))
+
+    def test_malformed_system_anr_timestamp_is_not_silently_ignored(self) -> None:
+        event = "12-27 17:57:43.774 645 2037 I am_anr  : [0,995,com.android.systemui,818,service]\n"
+        with tempfile.TemporaryDirectory() as directory:
+            readiness = self.readiness(directory, make_handler(events=event))
+            with self.assertRaisesRegex(ReadinessError, "Could not parse the timestamp"):
+                readiness.run()
+
     def test_old_anr_does_not_poison_a_new_readiness_window(self) -> None:
         event = "900 650 2033 I am_anr : [0,996,com.android.systemui,818,executing service]\n"
         with tempfile.TemporaryDirectory() as directory:
