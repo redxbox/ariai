@@ -12,7 +12,7 @@ echo "Guest emulator diagnostics: boot, CPU, memory, and /data"
 adb shell getprop sys.boot_completed || true
 adb shell getprop ro.build.version.sdk || true
 adb shell sh -c 'nproc 2>/dev/null || grep -c "^processor" /proc/cpuinfo' || true
-adb shell grep -E '^(MemTotal|MemAvailable):' /proc/meminfo || true
+adb shell cat /proc/meminfo | grep -E '^(MemTotal|MemAvailable):' || true
 adb shell df -h /data || true
 adb logcat -d -b all > provider-boot-logcat.txt || true
-./gradlew --no-daemon :app:connectedDebugAndroidTest --stacktrace
+./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx2g :app:connectedDebugAndroidTest --stacktrace

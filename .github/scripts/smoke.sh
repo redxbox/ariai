@@ -359,7 +359,15 @@ capture_failure() {
   local safe
   safe="$(printf '%s' "$label" | tr -cs '[:alnum:]_-' '_')"
   shot "failure-${STEP_NO}-${safe:0:40}"
-  adb logcat -d -t 500 > "$OUT/failure-${STEP_NO}-logcat.txt" || true
+  adb logcat -d -b all > "$OUT/failure-${STEP_NO}-logcat.txt" || true
+  adb logcat -d -b events -v threadtime > "$OUT/failure-${STEP_NO}-events.txt" || true
+  adb shell dumpsys activity lastanr > "$OUT/failure-${STEP_NO}-lastanr.txt" || true
+  adb shell cat /data/anr/traces.txt > "$OUT/failure-${STEP_NO}-traces.txt" 2>/dev/null || true
+  echo "::notice title=Failure ANR diagnostics::Events, lastanr, and available traces are captured for $label."
+  grep -E 'am_anr|am_crash|ANR in|failed to complete startup' "$OUT/failure-${STEP_NO}-events.txt" | tail -20 || true
+  grep -E -A25 -B3 'ANR in|am_anr|FATAL EXCEPTION' "$OUT/failure-${STEP_NO}-logcat.txt" | tail -120 || true
+  head -80 "$OUT/failure-${STEP_NO}-lastanr.txt" || true
+  head -160 "$OUT/failure-${STEP_NO}-traces.txt" || true
   local relevant activity
   relevant="$(grep -E 'FATAL EXCEPTION|ANR in|isn.t responding|com\.ariai\.app' "$OUT/failure-${STEP_NO}-logcat.txt" | tail -25 | tr '\n' ' ' | cut -c1-1200 || true)"
   activity="$(adb shell dumpsys activity activities 2>/dev/null | grep -m1 -E 'topResumedActivity|mResumedActivity' | cut -c1-500 || true)"
@@ -438,9 +446,10 @@ echo "::notice title=Guest emulator diagnostics::Recording boot, CPU, memory, an
 adb shell getprop sys.boot_completed || true
 adb shell getprop ro.build.version.sdk || true
 adb shell sh -c 'nproc 2>/dev/null || grep -c "^processor" /proc/cpuinfo' || true
-adb shell grep -E '^(MemTotal|MemAvailable):' /proc/meminfo || true
+adb shell cat /proc/meminfo | grep -E '^(MemTotal|MemAvailable):' || true
 adb shell df -h /data || true
 adb logcat -d -b all > "$OUT/boot-logcat.txt" || true
+grep -E 'ANR in|am_anr|failed to complete startup|FATAL EXCEPTION' "$OUT/boot-logcat.txt" | tail -30 || true
 adb shell pm uninstall "$PKG" >/dev/null 2>&1 || true
 adb logcat -c
 adb install -r "$APK" | tee "$OUT/install.txt"

@@ -46,7 +46,12 @@ jobs:
         run: |
           set -o pipefail
           chmod +x gradlew
-          ./gradlew :app:assembleDebug --stacktrace 2>&1 | tee smoke-build.log
+          ./gradlew --no-daemon --max-workers=2 :app:assembleDebug --stacktrace 2>&1 | tee smoke-build.log
+
+      - name: Release Gradle memory before emulator
+        run: |
+          ./gradlew --stop || true
+          free -h
 
       - name: Enable KVM
         run: |
@@ -71,11 +76,11 @@ jobs:
           profile: pixel_6
           # Keep the emulator's 6 GiB minimum; the cleanup above supplies the
           # free host space required to create its userdata partition. API 36
-          # SystemUI can also miss its startup deadline with the profile's
-          # 2-core/2-GiB default under SwiftShader, so explicitly provide four
-          # cores and 4 GiB and normalize the action-appended keys before launch.
-          cores: 4
-          ram-size: 4096M
+          # Keep the base-compatible 2-core/2-GiB configuration: the hosted
+          # runner exposes 2 CPUs and 8 GiB, so larger values overcommit it.
+          # Normalize the action-appended keys and verify the disk minimum.
+          cores: 2
+          ram-size: 2048M
           pre-emulator-launch-script: bash .github/scripts/configure-emulator.sh
           disable-animations: true
           disable-spellchecker: true
@@ -144,7 +149,12 @@ jobs:
         run: |
           set -o pipefail
           chmod +x gradlew
-          ./gradlew :app:assembleDebug --stacktrace 2>&1 | tee provider-build.log
+          ./gradlew --no-daemon --max-workers=2 :app:assembleDebug --stacktrace 2>&1 | tee provider-build.log
+
+      - name: Release Gradle memory before emulator
+        run: |
+          ./gradlew --stop || true
+          free -h
 
       - name: Enable KVM
         run: |
@@ -162,8 +172,8 @@ jobs:
           arch: x86_64
           target: google_apis
           profile: pixel_6
-          cores: 4
-          ram-size: 4096M
+          cores: 2
+          ram-size: 2048M
           pre-emulator-launch-script: bash .github/scripts/configure-emulator.sh
           disable-animations: true
           disable-spellchecker: true
@@ -189,8 +199,8 @@ jobs:
           arch: x86_64
           target: google_apis
           profile: pixel_6
-          cores: 4
-          ram-size: 4096M
+          cores: 2
+          ram-size: 2048M
           pre-emulator-launch-script: bash .github/scripts/configure-emulator.sh
           disable-animations: true
           disable-spellchecker: true
