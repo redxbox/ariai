@@ -8,6 +8,13 @@ exec > >(tee -a "$LOG") 2>&1
 echo "Starting connected UI tests at $(date -Is)"
 echo "Working directory: $PWD"
 adb devices -l || true
+display_size="$(adb shell wm size)"
+display_density="$(adb shell wm density)"
+printf '%s\n%s\n' "$display_size" "$display_density"
+if [[ "$display_size" != *"Physical size: 810x1800"* || "$display_density" != *"Physical density: 315"* ]]; then
+  echo "::error title=Emulator display configuration::Expected 810x1800 at 315 dpi; got ${display_size} / ${display_density}."
+  exit 1
+fi
 echo "Guest emulator diagnostics: boot, CPU, memory, and /data"
 adb shell getprop sys.boot_completed || true
 adb shell getprop ro.build.version.sdk || true

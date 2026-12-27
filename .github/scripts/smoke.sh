@@ -443,6 +443,13 @@ final_process_check() {
 
 echo "::notice title=Smoke bootstrap::Waiting for emulator and installing the debug APK."
 adb wait-for-device
+display_size="$(adb shell wm size)"
+display_density="$(adb shell wm density)"
+printf '%s\n%s\n' "$display_size" "$display_density"
+if [[ "$display_size" != *"Physical size: 810x1800"* || "$display_density" != *"Physical density: 315"* ]]; then
+  echo "::error title=Emulator display configuration::Expected 810x1800 at 315 dpi; got ${display_size} / ${display_density}."
+  exit 1
+fi
 echo "::notice title=Guest emulator diagnostics::Recording boot, CPU, memory, and /data before installing the APK."
 adb shell getprop sys.boot_completed || true
 adb shell getprop ro.build.version.sdk || true
