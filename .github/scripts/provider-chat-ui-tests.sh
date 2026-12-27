@@ -15,4 +15,4 @@ adb shell sh -c 'nproc 2>/dev/null || grep -c "^processor" /proc/cpuinfo' || tru
 adb shell cat /proc/meminfo | grep -E '^(MemTotal|MemAvailable):' || true
 adb shell df -h /data || true
 adb logcat -d -b all > provider-boot-logcat.txt || true
-./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx2g :app:connectedDebugAndroidTest --stacktrace
+./gradlew --no-daemon --max-workers=2 -PariaiEmulator -Dorg.gradle.jvmargs=-Xmx2g :app:connectedDebugAndroidTest --stacktrace

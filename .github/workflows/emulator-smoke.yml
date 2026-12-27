@@ -46,7 +46,10 @@ jobs:
         run: |
           set -o pipefail
           chmod +x gradlew
-          ./gradlew --no-daemon --max-workers=2 :app:assembleDebug --stacktrace 2>&1 | tee smoke-build.log
+          ./gradlew --no-daemon --max-workers=2 -PariaiEmulator :app:assembleDebug --stacktrace 2>&1 | tee smoke-build.log
+
+      - name: Verify emulator APK native ABIs
+        run: python3 .github/scripts/verify_emulator_abi.py app/build/outputs/apk/debug/app-debug.apk
 
       - name: Release Gradle memory before emulator
         run: |
@@ -151,10 +154,16 @@ jobs:
         run: |
           set -o pipefail
           chmod +x gradlew
-          ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx2g :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace 2>&1 | tee provider-build.log
+          ./gradlew --no-daemon --max-workers=2 -PariaiEmulator -Dorg.gradle.jvmargs=-Xmx2g :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace 2>&1 | tee provider-build.log
           test -s app/build/outputs/apk/debug/app-debug.apk
           test -s app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           ls -lh app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+
+      - name: Verify emulator APK native ABIs
+        run: |
+          python3 .github/scripts/verify_emulator_abi.py \
+            app/build/outputs/apk/debug/app-debug.apk \
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 
       - name: Release Gradle memory before emulator
         run: |
