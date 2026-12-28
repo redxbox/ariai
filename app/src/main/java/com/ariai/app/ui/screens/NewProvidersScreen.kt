@@ -43,6 +43,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
@@ -267,9 +268,20 @@ fun NewProvidersScreen(
             },
             sheetState = addProviderSheetState,
             containerColor = AriPaper,
-            contentColor = AriInk
+            contentColor = AriInk,
+            contentWindowInsets = {
+                // The default sheet padding consumes IME before the editor can observe it. Exclude
+                // IME here and apply the same padding below without consuming it for children.
+                BottomSheetDefaults.modalWindowInsets.exclude(WindowInsets.ime)
+            }
         ) {
-            Box(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.90f).nestedScroll(addProviderSheetFix)) {
+            val density = LocalDensity.current
+            val imeBottom = WindowInsets.ime.getBottom(density)
+            val imeBottomPadding = with(density) { imeBottom.toDp() }
+            Box(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.90f)
+                .nestedScroll(addProviderSheetFix)
+                .padding(bottom = imeBottomPadding)
+            ) {
                 AddProviderScreen(
                     presetType = addProviderPreset?.type,
                     presetLabelKey = addProviderPreset?.labelKey,
