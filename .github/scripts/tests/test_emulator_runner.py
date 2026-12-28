@@ -135,6 +135,19 @@ class EmulatorRunnerTests(unittest.TestCase):
             self.assertEqual(values.count(expected), 1, config)
         self.assertEqual(sum(line.startswith("disk.dataPartition.size=") for line in values), 1)
 
+    def test_soft_ime_is_enabled_after_boot_and_before_the_test_script(self) -> None:
+        result = self.run_runner()
+        self.assertEqual(result.returncode, 0, self.failure_detail(result))
+        lines = self.calls.read_text().splitlines()
+        boot = next(i for i, line in enumerate(lines) if "getprop sys.boot_completed" in line)
+        ime = next(
+            i for i, line in enumerate(lines)
+            if "settings put secure show_ime_with_hard_keyboard 1" in line
+        )
+        test = next(i for i, line in enumerate(lines) if line.startswith("test-script:"))
+        self.assertLess(boot, ime)
+        self.assertLess(ime, test)
+
     def test_test_script_exit_status_is_preserved(self) -> None:
         self.environment["ARIAI_TEST_SCRIPT"] = "exit 7"
         result = self.run_runner()

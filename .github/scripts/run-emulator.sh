@@ -166,6 +166,9 @@ apply_runtime_settings() {
   # These are binder/settings calls, not synthetic input events. The readiness
   # script still performs its own boot, keyguard, launcher-focus, load and ANR
   # checks afterward.
+  # Pixel profiles can attach a host keyboard, which makes Android suppress the
+  # soft input view by default. These UI tests explicitly exercise soft-IME layout.
+  adb_cmd shell settings put secure show_ime_with_hard_keyboard 1
   if [[ "$DISABLE_ANIMATIONS" == 'true' ]]; then
     adb_cmd shell settings put global window_animation_scale 0.0
     adb_cmd shell settings put global transition_animation_scale 0.0
