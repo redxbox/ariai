@@ -6,6 +6,7 @@ was found, and 2 means the hierarchy could not be inspected.  Callers must not
 treat status 2 as proof that no dialog is present.
 """
 
+from collections.abc import Iterator
 import sys
 import xml.etree.ElementTree as ET
 
@@ -15,17 +16,22 @@ from ui_tap import dump_xml, node_values
 ANR_MARKERS = ("isn't responding", "isn’t responding")
 
 
-def find_anr_label(xml: str) -> str | None:
-    """Return the first visible-looking ANR label in a hierarchy, if any."""
-    root = ET.fromstring(xml)
+def _visible_values(root: ET.Element) -> Iterator[str]:
     for node in root.iter("node"):
         if node.get("visible-to-user", "true").casefold() == "false":
             continue
-        for value in node_values(node):
-            folded = value.casefold()
-            if any(marker in folded for marker in ANR_MARKERS):
-                return value
-    return None
+        yield from node_values(node)
+
+
+def _is_anr_value(value: str) -> bool:
+    folded = value.casefold()
+    return any(marker in folded for marker in ANR_MARKERS)
+
+
+def find_anr_label(xml: str) -> str | None:
+    """Return the first visible-looking ANR label in a hierarchy, if any."""
+    values = _visible_values(ET.fromstring(xml))
+    return next((value for value in values if _is_anr_value(value)), None)
 
 
 def main() -> int:

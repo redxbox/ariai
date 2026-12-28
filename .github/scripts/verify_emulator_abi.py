@@ -10,16 +10,21 @@ class AbiError(RuntimeError):
     """An APK is missing, unreadable, or incompatible with the emulator."""
 
 
+def _abi_from_entry(name: str) -> str | None:
+    parts = PurePosixPath(name).parts
+    if len(parts) < 3 or parts[0] != "lib":
+        return None
+    if not parts[1] or not parts[-1]:
+        return None
+    return parts[1]
+
+
 def native_abis(path: Path) -> list[str]:
     """Return the ABI directories that contain files in an APK."""
     try:
         with ZipFile(path) as apk:
-            abis = set()
-            for name in apk.namelist():
-                parts = PurePosixPath(name).parts
-                if len(parts) >= 3 and parts[0] == "lib" and parts[1] and parts[-1]:
-                    abis.add(parts[1])
-            return sorted(abis)
+            entries = (_abi_from_entry(name) for name in apk.namelist())
+            return sorted(set(filter(None, entries)))
     except (BadZipFile, OSError) as error:
         raise AbiError(f"Cannot inspect {path}: {error}") from error
 

@@ -8,86 +8,14 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from emulator_ready import CommandResult, EmulatorReadiness, ReadinessError
-
-
-HOME_XML = '<hierarchy><node text="Home" content-desc="" /></hierarchy>'
-ANR_XML = '<hierarchy><node text="System UI isn\'t responding" content-desc="" /></hierarchy>'
-
-
-class FakeClock:
-    def __init__(self) -> None:
-        self.now = 0.0
-
-    def __call__(self) -> float:
-        return self.now
-
-    def sleep(self, seconds: float) -> None:
-        self.now += seconds
-
-
-class FakeAdb:
-    def __init__(self, handler) -> None:
-        self.handler = handler
-        self.calls: list[tuple[tuple[str, ...], float]] = []
-
-    def run(self, *args: str, timeout: float = 20) -> CommandResult:
-        self.calls.append((args, timeout))
-        return self.handler(args)
-
-
-def ok(stdout: str = "") -> CommandResult:
-    return CommandResult(0, stdout)
-
-
-def make_handler(
-    *,
-    loads=( "1 1 1 1/100 1", ),
-    events: str = "",
-    ui_xml: str = HOME_XML,
-    keyguard_states=None,
-    broadcast_result: CommandResult | None = None,
-    ui_result: CommandResult | None = None,
-):
-    load_values = iter(loads)
-    last_load = loads[-1]
-    keyguards = iter(keyguard_states or [False])
-    last_keyguard = keyguard_states[-1] if keyguard_states else False
-
-    def handler(args: tuple[str, ...]) -> CommandResult:
-        if args == ("shell", "date", "+%s"):
-            return ok("1000\n")
-        if args == ("shell", "getprop", "sys.boot_completed"):
-            return ok("1\n")
-        if args == ("shell", "wm", "dismiss-keyguard"):
-            return ok()
-        if args == ("shell", "am", "wait-for-broadcast-idle"):
-            return broadcast_result or ok()
-        if args[:4] == ("shell", "dumpsys", "window", "policy"):
-            try:
-                state = next(keyguards)
-            except StopIteration:
-                state = last_keyguard
-            value = "true" if state else "false"
-            return ok(f"mShowingLockscreen={value}\nmDreamingLockscreen=false\n")
-        if args[:3] == ("shell", "sh", "-c"):
-            return ok("2\n")
-        if args == ("shell", "cat", "/proc/loadavg"):
-            try:
-                value = next(load_values)
-            except StopIteration:
-                value = last_load
-            return ok(value + "\n")
-        if args[0] == "logcat":
-            return ok(events)
-        if args[:3] == ("shell", "uiautomator", "dump"):
-            return ui_result or ok()
-        if args == ("shell", "cat", "/sdcard/emulator-ready.xml"):
-            return ok(ui_xml)
-        # Optional diagnostics are allowed to succeed with empty output in these
-        # tests; each test asserts the specific command that triggers failure.
-        return ok()
-
-    return handler
+from emulator_ready_fakes import (
+    ANR_XML,
+    LAUNCHER_WINDOW,
+    OTHER_WINDOW,
+    FakeAdb,
+    FakeClock,
+    make_handler,
+)
 
 
 class EmulatorReadinessTests(unittest.TestCase):
@@ -183,13 +111,78 @@ class EmulatorReadinessTests(unittest.TestCase):
             with self.assertRaisesRegex(ReadinessError, "Final UI hierarchy"):
                 readiness.run()
 
-    def test_keyguard_is_rechecked_after_dismissal(self) -> None:
+    def test_keyguard_is_dismissed_only_when_observed_showing(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             handler = make_handler(keyguard_states=[True, False])
             readiness = self.readiness(directory, handler)
             readiness.run()
             dismissals = [call for call in readiness.adb.calls if call[0] == ("shell", "wm", "dismiss-keyguard")]
-            self.assertEqual(len(dismissals), 2)
+            self.assertEqual(len(dismissals), 1)
+
+    def test_already_cleared_keyguard_is_not_dismissed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            readiness = self.readiness(directory, make_handler(keyguard_states=[False]))
+            readiness.run()
+            dismissals = [call for call in readiness.adb.calls if call[0] == ("shell", "wm", "dismiss-keyguard")]
+            self.assertEqual(dismissals, [])
+
+    def test_unrecognized_keyguard_format_is_not_accepted_as_cleared(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            readiness = self.readiness(
+                directory,
+                make_handler(keyguard_output="PhoneWindowManager state: format unknown\n"),
+            )
+            with self.assertRaisesRegex(ReadinessError, "not exposed in a recognized"):
+                readiness.run()
+            self.assertFalse((Path(directory) / "readiness-success.txt").exists())
+
+    def test_api_36_keyguard_delegate_field_is_recognized(self) -> None:
+        output = (
+            "  KeyguardServiceDelegate\n"
+            "    showing=false\n"
+            "    inputRestricted=false\n"
+            "  Looper state:\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            readiness = self.readiness(
+                directory,
+                make_handler(keyguard_output=output),
+            )
+            readiness.run()
+            self.assertTrue((Path(directory) / "readiness-success.txt").is_file())
+
+    def test_generic_showing_field_outside_keyguard_delegate_is_not_used(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            readiness = self.readiness(
+                directory,
+                make_handler(keyguard_output="GlobalActions\n  showing=false\n"),
+            )
+            with self.assertRaisesRegex(ReadinessError, "not exposed in a recognized"):
+                readiness.run()
+
+    def test_launcher_focus_must_be_stable_and_uses_no_input_event(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            readiness = self.readiness(
+                directory,
+                make_handler(window_outputs=[OTHER_WINDOW, LAUNCHER_WINDOW]),
+            )
+            readiness.run()
+            self.assertTrue(any("stable=2/2" in sample for sample in readiness.focus_samples))
+            self.assertFalse(
+                any("input" in call[0] for call in readiness.adb.calls),
+                readiness.adb.calls,
+            )
+
+    def test_launcher_focus_timeout_names_the_window_holding_focus(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            readiness = self.readiness(
+                directory,
+                make_handler(window_outputs=[OTHER_WINDOW]),
+                timeout=4,
+            )
+            with self.assertRaisesRegex(ReadinessError, "StatusBarWindow"):
+                readiness.run()
+            self.assertTrue((Path(directory) / "readiness-failure-window-dump.txt").is_file())
 
     def test_broadcast_idle_failure_is_explicit(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Invoked as one line by android-emulator-runner; keep Gradle output available as a CI artifact.
+# Invoked as one line by the local emulator runner; keep Gradle output available as a CI artifact.
 set -euo pipefail
 
 LOG="${GITHUB_WORKSPACE:-$PWD}/instrumentation.log"

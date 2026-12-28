@@ -422,28 +422,16 @@ wait_for_text() {
   local label="$1"
   local timeout_seconds="${2:-90}"
   local deadline=$((SECONDS + timeout_seconds))
-  local anr_recoveries=0
   while (( SECONDS < deadline )); do
     local anr_label=""
     local anr_status=0
     anr_label="$(python3 .github/scripts/ui_anr.py 2>/dev/null)" || anr_status=$?
     if [[ "$anr_status" -eq 0 ]]; then
-      # Preserve the evidence before any recovery.  A single explicit Wait is
-      # allowed for a transient infrastructure dialog; a persistent/repeated
-      # ANR fails instead of being hidden or turning into a longer timeout.
-      capture_failure "${anr_label} before recovery ${anr_recoveries}"
-      if (( anr_recoveries >= 1 )); then
-        echo "::error title=Emulator infrastructure ANR::${anr_label} persisted after one evidence-preserving recovery; failing rather than masking it."
-        return 1
-      fi
-      anr_recoveries=$((anr_recoveries + 1))
-      echo "::warning title=Emulator infrastructure ANR::${anr_label}; diagnostics captured, requesting Wait once (recovery ${anr_recoveries}/1)."
-      if ! python3 .github/scripts/ui_tap.py --exact "Wait" >/dev/null 2>&1; then
-        echo "::error title=Emulator infrastructure ANR::Wait was not available after ${anr_label}; diagnostics were captured."
-        return 1
-      fi
-      sleep 2
-      continue
+      # An ANR is a test failure, including a system/launcher ANR. Preserve the
+      # evidence and stop; never hide it with Wait, Back, or a hidden-dialog setting.
+      capture_failure "${anr_label} during UI wait"
+      echo "::error title=ANR detected::${anr_label}; failing without dismissing or retrying the dialog."
+      return 1
     elif [[ "$anr_status" -eq 2 ]]; then
       echo "::warning title=UI diagnostics::Could not inspect for an ANR dialog; retrying without assuming absence."
       sleep 2

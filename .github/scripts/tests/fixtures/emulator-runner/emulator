@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -eu
+printf 'emulator:%s\n' "$*" >> "$FAKE_STATE/calls.txt"
+echo $$ > "$FAKE_STATE/emulator.pid"
+trap 'exit 0' TERM INT
+while [[ ! -f "$FAKE_STATE/killed" ]]; do
+  sleep 0.05
+done
