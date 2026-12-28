@@ -67,6 +67,12 @@ class SmokeScriptTests(unittest.TestCase):
         self.assert_bash_success(result)
         self.assertIn("failing without dismissing or retrying the dialog", result.stdout)
 
+    def test_absence_wait_is_stable_and_preserves_failure_semantics(self) -> None:
+        scenario = (FIXTURES / "absence-wait-scenarios.sh").read_text()
+        result = self.run_bash(scenario)
+        self.assert_bash_success(result)
+        self.assertIn("absence wait scenarios passed", result.stdout)
+
     def test_repeated_failure_captures_do_not_overwrite_evidence(self) -> None:
         (self.state / "counter").write_text("0")
         result = self.run_bash(

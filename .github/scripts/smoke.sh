@@ -393,6 +393,7 @@ capture_failure() {
   adb_diagnostic logcat -d -b events -v threadtime > "$OUT/${prefix}-events.txt"
   adb_diagnostic shell dumpsys activity lastanr > "$OUT/${prefix}-lastanr.txt"
   adb_diagnostic shell dumpsys activity activities > "$OUT/${prefix}-activities.txt"
+  adb_diagnostic shell dumpsys input_method > "$OUT/${prefix}-input-method.txt"
   adb_diagnostic shell ls -la /data/anr > "$OUT/${prefix}-anr-files.txt" 2>&1
   adb_diagnostic shell cat /data/anr/traces.txt > "$OUT/${prefix}-traces.txt" 2>&1
   echo "::notice title=Failure ANR diagnostics::Events, lastanr, activities, ANR directory, and available traces are captured for $label."
@@ -456,6 +457,50 @@ wait_for_text() {
   detail="$(python3 .github/scripts/ui_tap.py --assert "$label" 2>&1 || true)"
   detail="${detail//$'\n'/ | }"
   echo "::error title=UI startup timeout::${label} was not visible within ${timeout_seconds}s; ${detail:0:1200}"
+  capture_failure "$label"
+  return 1
+}
+
+wait_for_absent_text() {
+  local label="$1"
+  local timeout_seconds="${2:-20}"
+  local deadline=$((SECONDS + timeout_seconds))
+  local stable_absent=0
+  while (( SECONDS < deadline )); do
+    local anr_label=""
+    local anr_status=0
+    anr_label="$(python3 .github/scripts/ui_anr.py 2>/dev/null)" || anr_status=$?
+    if [[ "$anr_status" -eq 0 ]]; then
+      capture_failure "${anr_label} during UI wait"
+      echo "::error title=ANR detected::${anr_label}; failing without dismissing or retrying the dialog."
+      return 1
+    elif [[ "$anr_status" -ne 1 ]]; then
+      echo "::warning title=UI diagnostics::Could not inspect for an ANR dialog; retrying without assuming absence."
+      stable_absent=0
+      sleep 2
+      continue
+    fi
+
+    local status=0
+    python3 .github/scripts/ui_tap.py --assert "$label" >/dev/null 2>&1 || status=$?
+    if [[ "$status" -eq 1 ]]; then
+      stable_absent=$((stable_absent + 1))
+      if (( stable_absent >= 2 )); then
+        echo "Confirmed absent after startup wait: $label"
+        return 0
+      fi
+    else
+      stable_absent=0
+      if [[ "$status" -ne 0 ]]; then
+        echo "::warning title=UI diagnostics::Could not inspect ${label}; retrying without assuming absence."
+      fi
+    fi
+    sleep 1
+  done
+  local detail
+  detail="$(python3 .github/scripts/ui_tap.py --assert "$label" 2>&1 || true)"
+  detail="${detail//$'\n'/ | }"
+  echo "::error title=UI absence timeout::${label} did not become absent within ${timeout_seconds}s; ${detail:0:1200}"
   capture_failure "$label"
   return 1
 }
@@ -868,10 +913,12 @@ for provider in OpenAI Anthropic Ollama Custom Gemini; do
   expect_text "Base URL"
   expect_text "API key"
   if [[ "$provider" == "Gemini" ]]; then
-    # Focus the API-key field rather than the same-labeled Authentication chip; actions hide under the IME.
+    # Focus the API-key field rather than the same-labeled Authentication chip. The action bar
+    # leaves the hierarchy after Compose receives the IME inset, which can lag the tap on a slow
+    # emulator; require stable inspected absences rather than sampling one transition frame.
     tap_last "API key"
-    expect_absent_text "Save"
-    expect_absent_text "Test"
+    wait_for_absent_text "Save" 20
+    wait_for_absent_text "Test" 20
     shot 29-gemini-form-with-keyboard
     # Keep the editor open; the Models tab removes the focused connection field without sending Back.
     shot 30-provider-presets
