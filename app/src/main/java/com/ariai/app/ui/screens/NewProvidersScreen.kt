@@ -272,7 +272,9 @@ fun NewProvidersScreen(
             contentWindowInsets = {
                 // The default sheet padding consumes IME before the editor can observe it. Exclude
                 // IME here and apply the same padding below without consuming it for children.
-                BottomSheetDefaults.modalWindowInsets.exclude(WindowInsets.ime)
+                WindowInsets.safeDrawing
+                    .only(WindowInsetsSides.Bottom + WindowInsetsSides.Top)
+                    .exclude(WindowInsets.ime)
             }
         ) {
             val density = LocalDensity.current
