@@ -396,6 +396,8 @@ capture_failure() {
   adb_diagnostic shell dumpsys input_method > "$OUT/${prefix}-input-method.txt"
   adb_diagnostic shell ls -la /data/anr > "$OUT/${prefix}-anr-files.txt" 2>&1
   adb_diagnostic shell cat /data/anr/traces.txt > "$OUT/${prefix}-traces.txt" 2>&1
+  grep -E 'mInputShown|mIsInputViewShown|mLastImeTargetWindow|mCurRootView' \
+    "$OUT/${prefix}-input-method.txt" | head -40 || true
   echo "::notice title=Failure ANR diagnostics::Events, lastanr, activities, ANR directory, and available traces are captured for $label."
   grep -E 'am_anr|am_crash|ANR in|failed to complete startup' "$OUT/${prefix}-events.txt" | tail -20 || true
   grep -E -A30 -B2 'ANR in (com.android.systemui|com.ariai.app)|am_anr.*(com.android.systemui|com.ariai.app)|FATAL EXCEPTION' "$OUT/${prefix}-logcat.txt" | head -160 || true
@@ -913,10 +915,10 @@ for provider in OpenAI Anthropic Ollama Custom Gemini; do
   expect_text "Base URL"
   expect_text "API key"
   if [[ "$provider" == "Gemini" ]]; then
-    # Focus the API-key field rather than the same-labeled Authentication chip. The action bar
-    # leaves the hierarchy after Compose receives the IME inset, which can lag the tap on a slow
-    # emulator; require stable inspected absences rather than sampling one transition frame.
-    tap_last "API key"
+    # Use the field's unique accessibility label rather than the same-labeled Authentication chip.
+    # The action bar leaves after Compose receives the IME inset; require stable inspected absences
+    # rather than sampling one transition frame on a slow emulator.
+    tap_exact "Provider API key"
     wait_for_absent_text "Save" 20
     wait_for_absent_text "Test" 20
     shot 29-gemini-form-with-keyboard

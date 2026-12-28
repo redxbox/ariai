@@ -2,6 +2,7 @@ package com.ariai.app.ui
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -492,6 +493,27 @@ class ProviderAndChatUiTest {
         compose.onNodeWithTag("provider-save").assertIsDisplayed().performClick()
         compose.waitUntil(timeoutMillis = 5_000) { savedProvider != null }
         assertEquals("OpenAI", savedProvider?.name)
+    }
+
+    @Test
+    fun providerApiKeyFocusHidesActionDockWhenImeOpens() {
+        compose.setContent {
+            AriAiTheme(darkTheme = false) {
+                AddProviderScreen(
+                    presetType = ProviderType.GEMINI,
+                    fetchModels = { emptyList() },
+                    onSave = { _ -> },
+                    onBack = {}
+                )
+            }
+        }
+        compose.onNodeWithTag("provider-save-action-bar").assertIsDisplayed()
+        compose.onNodeWithTag("provider-api-key")
+            .assertContentDescriptionEquals("Provider API key")
+            .performClick()
+        compose.waitUntil(timeoutMillis = 10_000) {
+            compose.onAllNodesWithTag("provider-save-action-bar").fetchSemanticsNodes().isEmpty()
+        }
     }
 
     @Test

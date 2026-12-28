@@ -30,6 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -457,7 +458,9 @@ fun AddProviderScreen(
                                 },
                                 shape = RoundedCornerShape(18.dp),
                                 colors = providerFieldColors(),
-                                modifier = Modifier.fillMaxWidth().testTag("provider-api-key")
+                                modifier = Modifier.fillMaxWidth()
+                                    .testTag("provider-api-key")
+                                    .semantics { contentDescription = tx("Provider API key") }
                             )
                             Text(tx("Stored only on this device."), fontSize = 12.sp, color = AriInk.copy(alpha = 0.5f))
                             if (keyNeedsReentry) {
