@@ -25,4 +25,14 @@ adb shell sh -c 'nproc 2>/dev/null || grep -c "^processor" /proc/cpuinfo' || tru
 adb shell cat /proc/meminfo | grep -E '^(MemTotal|MemAvailable):' || true
 adb shell df -h /data || true
 adb logcat -d -b all > provider-boot-logcat.txt || true
-./gradlew --no-daemon --max-workers=2 -PariaiEmulator -Dorg.gradle.jvmargs=-Xmx2g :app:connectedDebugAndroidTest --stacktrace
+status=0
+./gradlew --no-daemon --max-workers=2 -PariaiEmulator -Dorg.gradle.jvmargs=-Xmx2g :app:connectedDebugAndroidTest --stacktrace || status=$?
+if (( status != 0 )); then
+  echo "Input-method state after the UI test failure:"
+  adb shell dumpsys input_method 2>/dev/null | \
+    grep -E 'Configuration=|mInputShown|mIsInputViewShown|mDecorViewVisible|mWindowVisible|mShowInputRequested|mInputStarted|mInputViewStarted|contentTopInsets|visibleTopInsets|mIsFullscreen' | \
+    head -80 || true
+  printf 'show_ime_with_hard_keyboard='
+  adb shell settings get secure show_ime_with_hard_keyboard || true
+fi
+exit "$status"

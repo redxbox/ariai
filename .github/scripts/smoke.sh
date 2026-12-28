@@ -396,8 +396,10 @@ capture_failure() {
   adb_diagnostic shell dumpsys input_method > "$OUT/${prefix}-input-method.txt"
   adb_diagnostic shell ls -la /data/anr > "$OUT/${prefix}-anr-files.txt" 2>&1
   adb_diagnostic shell cat /data/anr/traces.txt > "$OUT/${prefix}-traces.txt" 2>&1
-  grep -E 'mInputShown|mIsInputViewShown|mDecorViewVisible|mWindowVisible|mShowInputRequested|mInputStarted|mInputViewStarted|mLastImeTargetWindow|mCurRootView|contentTopInsets|visibleTopInsets|mIsFullscreen' \
+  grep -E 'Configuration=|mInputShown|mIsInputViewShown|mDecorViewVisible|mWindowVisible|mShowInputRequested|mInputStarted|mInputViewStarted|mLastImeTargetWindow|mCurRootView|contentTopInsets|visibleTopInsets|mIsFullscreen' \
     "$OUT/${prefix}-input-method.txt" | head -60 || true
+  adb_diagnostic shell settings get secure show_ime_with_hard_keyboard > "$OUT/${prefix}-show-ime-with-hard-keyboard.txt"
+  cat "$OUT/${prefix}-show-ime-with-hard-keyboard.txt" || true
   echo "::notice title=Failure ANR diagnostics::Events, lastanr, activities, ANR directory, and available traces are captured for $label."
   grep -E 'am_anr|am_crash|ANR in|failed to complete startup' "$OUT/${prefix}-events.txt" | tail -20 || true
   grep -E -A30 -B2 'ANR in (com.android.systemui|com.ariai.app)|am_anr.*(com.android.systemui|com.ariai.app)|FATAL EXCEPTION' "$OUT/${prefix}-logcat.txt" | head -160 || true

@@ -20,7 +20,7 @@ sed -i -E '/^[[:space:]]*(hw\.cpu\.ncore|hw\.ramSize|hw\.lcd\.(width|height|dens
 printf 'hw.cpu.ncore=2\nhw.ramSize=2560M\nhw.lcd.width=540\nhw.lcd.height=1200\nhw.lcd.density=210\n' >> "$config"
 
 echo "Effective AVD config before emulator launch:"
-grep -E '^(hw\.cpu\.ncore|hw\.ramSize|hw\.lcd\.(width|height|density)|disk\.dataPartition\.size)=' "$config" || true
+grep -E '^(hw\.cpu\.ncore|hw\.ramSize|hw\.lcd\.(width|height|density)|hw\.keyboard|hw\.keyboard\.lid|disk\.dataPartition\.size)=' "$config" || true
 
 # Fail before launch if the action/profile produced duplicate or unexpected values.
 test "$(grep -Fxc 'hw.cpu.ncore=2' "$config" || true)" -eq 1
