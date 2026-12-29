@@ -50,7 +50,9 @@ sealed interface ReadResult {
  * requests small; text-like files are returned as text to inline into the prompt.
  */
 suspend fun readAttachment(context: Context, uri: Uri, extractedDocumentText: String? = null): ReadResult =
-    withContext(Dispatchers.IO) { readAttachmentOnIo(context, uri, extractedDocumentText) }
+    withContext(Dispatchers.IO) {
+        readAttachmentOnIo(AttachmentReadRequest(context, uri, extractedDocumentText))
+    }
 
 internal fun extractPdfText(context: Context, uri: Uri): String {
     val temp = File.createTempFile("ariai-pdf-", ".pdf", context.cacheDir)
