@@ -1,6 +1,5 @@
 package com.ariai.app.data.remote
 
-import com.ariai.app.data.models.AgentStep
 import com.ariai.app.data.models.ProviderType
 import com.ariai.app.data.models.TokenUsage
 import com.ariai.app.data.models.ToolCall
