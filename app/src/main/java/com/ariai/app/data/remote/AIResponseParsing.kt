@@ -1,40 +1,18 @@
 package com.ariai.app.data.remote
 
-import com.ariai.app.data.models.*
-import com.ariai.app.data.serialization.*
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.serialization.KSerializer
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.encodeToJsonElement
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.put
-import okhttp3.*
-import okhttp3.sse.EventSource
-import okhttp3.sse.EventSourceListener
-import okhttp3.sse.EventSources
+import com.ariai.app.data.models.ProviderType
+import com.ariai.app.data.models.TokenUsage
+import com.ariai.app.data.models.ToolCall
 import java.io.IOException
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.RequestBody.Companion.asRequestBody
 import org.json.JSONArray
-import com.ariai.app.util.tx
 import org.json.JSONObject
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
+
+internal fun throwOnProviderError(json: JSONObject) {
+    if (!json.has("error")) return
+    val error = json.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
+        ?: json.optString("error", "Provider returned an error")
+    throw IOException(error)
+}
 
 internal fun hasUnexecutedToolCalls(json: JSONObject, providerType: ProviderType): Boolean = when (providerType) {
     ProviderType.GEMINI -> geminiHasFunctionCall(json)
@@ -103,6 +81,25 @@ internal fun parseOpenAINonStreaming(json: JSONObject): String {
     }
 }
 
+internal fun parseGeminiResponseText(json: JSONObject): String {
+    return try {
+        val candidates = json.optJSONArray("candidates") ?: return ""
+        if (candidates.length() == 0) return ""
+        val first = candidates.getJSONObject(0)
+        val content = first.optJSONObject("content") ?: return ""
+        val parts = content.optJSONArray("parts") ?: return ""
+        if (parts.length() == 0) return ""
+        buildString {
+            for (i in 0 until parts.length()) {
+                val part = parts.optJSONObject(i) ?: continue
+                if (!part.optBoolean("thought", false)) append(part.optString("text", ""))
+            }
+        }
+    } catch (e: Exception) {
+        ""
+    }
+}
+
 internal fun parseAnthropicResponse(json: JSONObject): String {
     val content = json.optJSONArray("content") ?: return ""
     return buildString {
@@ -111,6 +108,21 @@ internal fun parseAnthropicResponse(json: JSONObject): String {
             if (block.optString("type") == "text") append(block.optString("text", ""))
         }
     }
+}
+
+/** Applies the shared non-streaming error checks before decoding provider-specific text. */
+internal fun parseNonStreamingResponse(json: JSONObject, providerType: ProviderType): String {
+    throwOnProviderError(json)
+    if (hasUnexecutedToolCalls(json, providerType)) {
+        throw IOException("The provider requested a tool call that AriAi cannot execute yet. Disable custom tools or use built-in search.")
+    }
+    val text = when (providerType) {
+        ProviderType.GEMINI -> parseGeminiResponseText(json)
+        ProviderType.ANTHROPIC -> parseAnthropicResponse(json)
+        else -> parseOpenAINonStreaming(json)
+    }
+    if (text.isBlank()) throw IOException("The provider returned no text response")
+    return text
 }
 
 internal fun parseAgentStep(json: JSONObject, providerType: ProviderType): AgentStep {

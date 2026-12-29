@@ -86,6 +86,36 @@ class AIClientNonStreamingTest {
         assertEquals("API Error 429: slow down", error.message)
     }
 
+    @Test
+    fun `non streaming chat rejects an empty HTTP body`() = withServer(jsonResponse("")) { provider ->
+        val error = expectIOException {
+            AIClient().chatCompletionStream(
+                provider = provider,
+                messages = messages,
+                modelId = "test-model",
+                stream = false
+            ).single()
+        }
+
+        assertEquals("Empty response from API", error.message)
+    }
+
+    @Test
+    fun `non streaming chat rejects a response without text`() = withServer(
+        jsonResponse("""{"choices":[{"message":{"content":""}}]}""")
+    ) { provider ->
+        val error = expectIOException {
+            AIClient().chatCompletionStream(
+                provider = provider,
+                messages = messages,
+                modelId = "test-model",
+                stream = false
+            ).single()
+        }
+
+        assertEquals("The provider returned no text response", error.message)
+    }
+
     private fun jsonResponse(body: String): MockResponse = MockResponse()
         .setHeader("Content-Type", "application/json")
         .setBody(body)
