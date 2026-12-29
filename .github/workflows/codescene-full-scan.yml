@@ -109,16 +109,38 @@ jobs:
             echo "::error::Expected one full-scan check run, found ${#check_runs[@]}."
             exit 1
           fi
-          python3 - "$report" /tmp/codescene-check-run.json <<'PY'
+          python3 - "$report" "$CODESCENE_OUTPUT_DIR/files.json" /tmp/codescene-check-run.json <<'PY'
           import json
           from pathlib import Path
           import sys
 
-          summary = Path(sys.argv[1]).read_text(encoding="utf-8")
-          if len(summary) > 60_000:
-              summary = summary[:59_900] + "\n\n[Report truncated; download the artifact for the complete report.]\n"
-          Path(sys.argv[2]).write_text(json.dumps({
-              "output": {"title": "CodeScene full scan", "summary": summary}
+          def limited(text, label):
+              if len(text) <= 60_000:
+                  return text
+              return text[:59_900] + f"\n\n[{label} truncated; download the artifact for complete data.]\n"
+
+          summary = limited(Path(sys.argv[1]).read_text(encoding="utf-8"), "Report")
+          files_path = Path(sys.argv[2])
+          details = "No file-level Code Health data exported."
+          if files_path.is_file():
+              files = json.loads(files_path.read_text(encoding="utf-8")).get("files", [])
+              files = [item for item in files if isinstance(item, dict)]
+              def score(item):
+                  health = item.get("code_health") or {}
+                  if not isinstance(health, dict):
+                      return float("inf")
+                  try:
+                      return float(health.get("current_score"))
+                  except (TypeError, ValueError):
+                      return float("inf")
+              keys = ("path", "lines_of_code", "change_frequency", "code_health", "code_health_rule_violations")
+              lowest = [
+                  {key: item[key] for key in keys if key in item}
+                  for item in sorted(files, key=score)[:10]
+              ]
+              details = limited(json.dumps({"lowest_scored_files": lowest}, indent=2), "File findings")
+          Path(sys.argv[3]).write_text(json.dumps({
+              "output": {"title": "CodeScene full scan", "summary": summary, "text": details}
           }), encoding="utf-8")
           PY
           gh api --method PATCH "repos/$GITHUB_REPOSITORY/check-runs/${check_runs[0]}" \
