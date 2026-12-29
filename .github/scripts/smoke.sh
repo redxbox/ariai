@@ -14,6 +14,7 @@ mkdir -p "$OUT"
 exec > >(tee -a "$OUT/walkthrough.log") 2>&1
 FAILED=0
 STEP_NO=0
+FAILURE_NO=0
 if [[ "${ARIAI_LIVE_API_TEST:-false}" == "true" ]]; then
   echo "::notice title=Smoke bootstrap::Isolated live-research path selected; the normal UI walkthrough remains covered by ordinary emulator runs."
 else
@@ -30,6 +31,19 @@ adb() {
     echo "::error title=ADB command failed::adb $* exited with status $status"
   fi
   return "$status"
+}
+
+# Diagnostics are allowed to be unavailable on a wedged emulator.  Keep their
+# failures visible as notices without turning an optional trace into the primary
+# test failure or emitting a misleading error annotation for every probe.
+adb_diagnostic() {
+  local seconds=30
+  local status=0
+  timeout --signal=TERM --kill-after=5s "${seconds}s" adb "$@" || status=$?
+  if [[ "$status" -ne 0 ]]; then
+    echo "::notice title=Diagnostic command unavailable::adb $* exited with status $status" >&2
+  fi
+  return 0
 }
 
 step() {
@@ -83,7 +97,17 @@ tap() {
     expect_text "Video input is supported by Gemini providers"
     expect_text "Continue"
     tap_exact "Cancel"
-    back
+    # Cancel already dismisses the disclosure and returns to the composer.
+    # An additional Back here exits AriAi and makes the next tap hit the launcher.
+    if ! expect_absent_text "This provider may not support video"; then
+      return 1
+    fi
+    if ! wait_for_main_activity "Choose model" 3 15; then
+      echo "::error title=Video disclosure return::AriAi did not return to a stable composer after Cancel."
+      FAILED=1
+      capture_failure "Video disclosure return"
+      return 1
+    fi
   fi
   if output="$(python3 .github/scripts/ui_tap.py "$label" 2>&1)"; then
     status=0
@@ -344,11 +368,13 @@ type_text() {
 
 shot() {
   local name="$1"
-  adb exec-out screencap -p > "$OUT/$name.png"
-  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
-  adb pull /sdcard/ui.xml "$OUT/$name.xml" >/dev/null 2>&1 || true
+  adb_diagnostic exec-out screencap -p > "$OUT/$name.png"
+  rm -f "$OUT/$name.xml"
+  adb_diagnostic shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+  adb_diagnostic pull /sdcard/ui.xml "$OUT/$name.xml" >/dev/null 2>&1
   if [ -f "$OUT/$name.xml" ]; then
-    python3 .github/scripts/screen_texts.py "$OUT/$name.xml" "$name"
+    python3 .github/scripts/screen_texts.py "$OUT/$name.xml" "$name" || \
+      echo "::warning title=$name::UI hierarchy could not be parsed"
   else
     echo "::warning title=$name::UI hierarchy could not be captured"
   fi
@@ -356,60 +382,129 @@ shot() {
 
 capture_failure() {
   local label="$1"
-  local safe
+  local safe prefix
+  FAILURE_NO=$((FAILURE_NO + 1))
   safe="$(printf '%s' "$label" | tr -cs '[:alnum:]_-' '_')"
-  shot "failure-${STEP_NO}-${safe:0:40}"
-  adb logcat -d -t 500 > "$OUT/failure-${STEP_NO}-logcat.txt" || true
+  # A step can fail more than once (for example, repeated ANR observations).
+  # Include a capture sequence so later diagnostics never overwrite the first.
+  prefix="failure-$(printf '%02d' "$FAILURE_NO")-step-${STEP_NO}"
+  shot "${prefix}-${safe:0:40}"
+  adb_diagnostic logcat -d -b all > "$OUT/${prefix}-logcat.txt"
+  adb_diagnostic logcat -d -b events -v threadtime > "$OUT/${prefix}-events.txt"
+  adb_diagnostic shell dumpsys activity lastanr > "$OUT/${prefix}-lastanr.txt"
+  adb_diagnostic shell dumpsys activity activities > "$OUT/${prefix}-activities.txt"
+  adb_diagnostic shell dumpsys input_method > "$OUT/${prefix}-input-method.txt"
+  adb_diagnostic shell ls -la /data/anr > "$OUT/${prefix}-anr-files.txt" 2>&1
+  adb_diagnostic shell cat /data/anr/traces.txt > "$OUT/${prefix}-traces.txt" 2>&1
+  grep -E 'Configuration=|mInputShown|mIsInputViewShown|mDecorViewVisible|mWindowVisible|mShowInputRequested|mInputStarted|mInputViewStarted|mLastImeTargetWindow|mCurRootView|contentTopInsets|visibleTopInsets|mIsFullscreen' \
+    "$OUT/${prefix}-input-method.txt" | head -60 || true
+  adb_diagnostic shell settings get secure show_ime_with_hard_keyboard > "$OUT/${prefix}-show-ime-with-hard-keyboard.txt"
+  cat "$OUT/${prefix}-show-ime-with-hard-keyboard.txt" || true
+  echo "::notice title=Failure ANR diagnostics::Events, lastanr, activities, ANR directory, and available traces are captured for $label."
+  grep -E 'am_anr|am_crash|ANR in|failed to complete startup' "$OUT/${prefix}-events.txt" | tail -20 || true
+  grep -E -A30 -B2 'ANR in (com.android.systemui|com.ariai.app)|am_anr.*(com.android.systemui|com.ariai.app)|FATAL EXCEPTION' "$OUT/${prefix}-logcat.txt" | head -160 || true
+  grep -E 'ANR in |am_anr' "$OUT/${prefix}-logcat.txt" | tail -20 || true
+  head -80 "$OUT/${prefix}-lastanr.txt" || true
+  head -160 "$OUT/${prefix}-traces.txt" || true
   local relevant activity
-  relevant="$(grep -E 'FATAL EXCEPTION|ANR in|isn.t responding|com\.ariai\.app' "$OUT/failure-${STEP_NO}-logcat.txt" | tail -25 | tr '\n' ' ' | cut -c1-1200 || true)"
-  activity="$(adb shell dumpsys activity activities 2>/dev/null | grep -m1 -E 'topResumedActivity|mResumedActivity' | cut -c1-500 || true)"
+  relevant="$(grep -E 'FATAL EXCEPTION|ANR in|am_anr|failed to complete startup' "$OUT/${prefix}-logcat.txt" | tail -25 | tr '\n' ' ' | cut -c1-1200 || true)"
+  activity="$(adb_diagnostic shell dumpsys activity activities 2>/dev/null | grep -m1 -E 'topResumedActivity|mResumedActivity' | cut -c1-500 || true)"
   if [[ -n "$relevant" ]]; then echo "::error title=Failure logcat::$relevant"; fi
   if [[ -n "$activity" ]]; then echo "::error title=Foreground activity after failure::$activity"; fi
+}
+
+no_anr_dialog() {
+  local status=0
+  python3 .github/scripts/ui_anr.py >/dev/null 2>&1 || status=$?
+  case "$status" in
+    1) return 0 ;;  # Inspected successfully; no ANR dialog.
+    0) return 1 ;;  # An ANR dialog is present.
+    *) return 2 ;;  # Inspection failed; this is not proof of absence.
+  esac
 }
 
 wait_for_text() {
   local label="$1"
   local timeout_seconds="${2:-90}"
   local deadline=$((SECONDS + timeout_seconds))
-  local launcher_stalls=0
   while (( SECONDS < deadline )); do
+    local anr_label=""
+    local anr_status=0
+    anr_label="$(python3 .github/scripts/ui_anr.py 2>/dev/null)" || anr_status=$?
+    if [[ "$anr_status" -eq 0 ]]; then
+      # An ANR is a test failure, including a system/launcher ANR. Preserve the
+      # evidence and stop; never hide it with Wait, Back, or a hidden-dialog setting.
+      capture_failure "${anr_label} during UI wait"
+      echo "::error title=ANR detected::${anr_label}; failing without dismissing or retrying the dialog."
+      return 1
+    elif [[ "$anr_status" -eq 2 ]]; then
+      echo "::warning title=UI diagnostics::Could not inspect for an ANR dialog; retrying without assuming absence."
+      sleep 2
+      continue
+    fi
+
     if python3 .github/scripts/ui_tap.py --assert "$label" >/dev/null 2>&1; then
-      # Don't accept a one-frame transition: Android can briefly show AriAi before a
-      # Pixel Launcher ANR dialog covers it again during emulator startup.
+      # Require two stable observations and a successfully inspected hierarchy
+      # with no ANR dialog.  A one-frame transition is not a passing assertion.
       sleep 1
-      if python3 .github/scripts/ui_tap.py --assert "$label" >/dev/null 2>&1 && \
-        ! python3 .github/scripts/ui_tap.py --assert "Pixel Launcher isn't responding" >/dev/null 2>&1; then
+      if python3 .github/scripts/ui_tap.py --assert "$label" >/dev/null 2>&1 && no_anr_dialog; then
         sleep 1
-        if python3 .github/scripts/ui_tap.py --assert "$label" >/dev/null 2>&1 && \
-          ! python3 .github/scripts/ui_tap.py --assert "Pixel Launcher isn't responding" >/dev/null 2>&1; then
+        if python3 .github/scripts/ui_tap.py --assert "$label" >/dev/null 2>&1 && no_anr_dialog; then
           echo "VISIBLE after startup wait: $label"
           return 0
         fi
       fi
     fi
-    if python3 .github/scripts/ui_tap.py --assert "Pixel Launcher isn't responding" >/dev/null 2>&1; then
-      launcher_stalls=$((launcher_stalls + 1))
-      if (( launcher_stalls < 3 )); then
-        echo "::warning title=Emulator startup::Pixel Launcher stalled; asking Android to wait (attempt ${launcher_stalls}/2)."
-        python3 .github/scripts/ui_tap.py "Wait" >/dev/null 2>&1 || true
-      else
-        echo "::warning title=Emulator startup recovery::Pixel Launcher stayed unresponsive; closing its ANR dialog and relaunching AriAi."
-        python3 .github/scripts/ui_tap.py "Close app" >/dev/null 2>&1 || true
-        sleep 3
-        adb shell am force-stop com.google.android.apps.nexuslauncher >/dev/null 2>&1 || true
-        adb shell am force-stop "$PKG" >/dev/null 2>&1 || true
-        adb shell am start -W -n "$PKG/.MainActivity" | tee "$OUT/relaunch-after-launcher-anr.txt"
-        launcher_stalls=0
-      fi
-      sleep 3
-    else
-      sleep 2
-    fi
+    sleep 2
   done
   local detail
   detail="$(python3 .github/scripts/ui_tap.py --assert "$label" 2>&1 || true)"
   detail="${detail//$'\n'/ | }"
   echo "::error title=UI startup timeout::${label} was not visible within ${timeout_seconds}s; ${detail:0:1200}"
+  capture_failure "$label"
+  return 1
+}
+
+wait_for_absent_text() {
+  local label="$1"
+  local timeout_seconds="${2:-20}"
+  local deadline=$((SECONDS + timeout_seconds))
+  local stable_absent=0
+  while (( SECONDS < deadline )); do
+    local anr_label=""
+    local anr_status=0
+    anr_label="$(python3 .github/scripts/ui_anr.py 2>/dev/null)" || anr_status=$?
+    if [[ "$anr_status" -eq 0 ]]; then
+      capture_failure "${anr_label} during UI wait"
+      echo "::error title=ANR detected::${anr_label}; failing without dismissing or retrying the dialog."
+      return 1
+    elif [[ "$anr_status" -ne 1 ]]; then
+      echo "::warning title=UI diagnostics::Could not inspect for an ANR dialog; retrying without assuming absence."
+      stable_absent=0
+      sleep 2
+      continue
+    fi
+
+    local status=0
+    python3 .github/scripts/ui_tap.py --assert "$label" >/dev/null 2>&1 || status=$?
+    if [[ "$status" -eq 1 ]]; then
+      stable_absent=$((stable_absent + 1))
+      if (( stable_absent >= 2 )); then
+        echo "Confirmed absent after startup wait: $label"
+        return 0
+      fi
+    else
+      stable_absent=0
+      if [[ "$status" -ne 0 ]]; then
+        echo "::warning title=UI diagnostics::Could not inspect ${label}; retrying without assuming absence."
+      fi
+    fi
+    sleep 1
+  done
+  local detail
+  detail="$(python3 .github/scripts/ui_tap.py --assert "$label" 2>&1 || true)"
+  detail="${detail//$'\n'/ | }"
+  echo "::error title=UI absence timeout::${label} did not become absent within ${timeout_seconds}s; ${detail:0:1200}"
   capture_failure "$label"
   return 1
 }
@@ -434,6 +529,25 @@ final_process_check() {
 
 echo "::notice title=Smoke bootstrap::Waiting for emulator and installing the debug APK."
 adb wait-for-device
+# boot_completed alone does not mean SystemUI/Keyguard/MediaProvider are idle.
+# This bounded gate records its measurements and fails with diagnostics rather
+# than hiding an infrastructure ANR behind a longer UI timeout.
+python3 .github/scripts/emulator_ready.py --output-dir "$OUT"
+display_size="$(adb shell wm size)"
+display_density="$(adb shell wm density)"
+printf '%s\n%s\n' "$display_size" "$display_density"
+if [[ "$display_size" != *"Physical size: 540x1200"* || "$display_density" != *"Physical density: 210"* ]]; then
+  echo "::error title=Emulator display configuration::Expected 540x1200 at 210 dpi; got ${display_size} / ${display_density}."
+  exit 1
+fi
+echo "::notice title=Guest emulator diagnostics::Recording boot, CPU, memory, and /data before installing the APK."
+adb shell getprop sys.boot_completed || true
+adb shell getprop ro.build.version.sdk || true
+adb shell sh -c 'nproc 2>/dev/null || grep -c "^processor" /proc/cpuinfo' || true
+adb shell cat /proc/meminfo | grep -E '^(MemTotal|MemAvailable):' || true
+adb shell df -h /data || true
+adb logcat -d -b all > "$OUT/boot-logcat.txt" || true
+grep -E 'ANR in|am_anr|failed to complete startup|FATAL EXCEPTION' "$OUT/boot-logcat.txt" | tail -30 || true
 adb shell pm uninstall "$PKG" >/dev/null 2>&1 || true
 adb logcat -c
 adb install -r "$APK" | tee "$OUT/install.txt"
@@ -542,28 +656,96 @@ expect_text "Compress history"
 expect_text "Extensions"
 shot 12-attachment-sheet
 
-# Exercise the Android photo picker, document picker and camera intent; the document picker uses
-# the UI hierarchy file created by this smoke run, so no user data is accessed.
+# Exercise the Android photo picker, document picker and camera intent. Create a distinct smoke-owned
+# document in public Downloads: /sdcard/ui.xml is only the UI Automator dump and is not necessarily
+# exposed as a selectable document by DocumentsUI. No user data is accessed.
 # The preceding checks leave the long attachment sheet scrolled near its bottom.
 tap_scroll_up "Photo"
 sleep 2
 shot 13-photo-picker
 dismiss_external_picker "Choose model"
 wait_for_text "Choose model" 20
+document_name="ariai-smoke-document.txt"
+document_path="/sdcard/Download/$document_name"
+cleanup_document_fixture() {
+  # Also rescan after deletion so a failed run cannot leave a stale MediaStore row behind.
+  adb shell rm -f "$document_path" >/dev/null 2>&1 || true
+  adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE \
+    -d "file://$document_path" >/dev/null 2>&1 || true
+}
+trap cleanup_document_fixture EXIT
+printf 'AriAi smoke-owned attachment\n' > "$OUT/$document_name"
+cleanup_document_fixture
+if ! adb shell mkdir -p /sdcard/Download || ! adb push "$OUT/$document_name" "$document_path"; then
+  echo "::error title=Document fixture failed::Could not create the smoke-owned document in public Downloads."
+  FAILED=1
+  capture_failure "$document_name"
+  exit 1
+fi
+if [[ "$(adb shell cat "$document_path")" != "AriAi smoke-owned attachment" ]]; then
+  echo "::error title=Document fixture failed::The pushed document content could not be verified."
+  FAILED=1
+  capture_failure "$document_name"
+  exit 1
+fi
+# Downloads can list raw shared-storage files directly.  The scan is only a
+# best-effort hint for Recent; the visible Downloads assertion below is the real
+# fixture prerequisite and a scan failure must not abort or masquerade as UI success.
+adb_diagnostic shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file://$document_path"
 tap "Add to message"
 tap "Files"
 sleep 2
 shot 14-document-picker
-tap "ui.xml"
-if python3 .github/scripts/ui_tap.py --assert --exact "Open" >/dev/null 2>&1; then
-  shot 14-document-selected
-  tap_exact "Open"
-else
-  shot 14-document-selected
-fi
+# ACTION_OPEN_DOCUMENT normally opens Recent on AOSP. Always choose Downloads explicitly so the
+# assertion exercises the fixture rather than depending on a picker version's initial root.
+tap_exact "Show roots"
+tap_exact "Downloads"
+wait_for_text "$document_name" 20
+shot 14-document-downloads
+tap_exact "$document_name"
+
+# OpenMultipleDocuments may return immediately or leave the item selected behind
+# an enabled Open/Select button.  Never continue with a disabled/missing button
+# and call the resulting timeout a successful document attachment.
+document_action=""
+for attempt in 1 2 3 4 5; do
+  if wait_for_main_activity "Choose model" 1 2; then
+    document_action="returned"
+    break
+  fi
+  if python3 .github/scripts/ui_tap.py --assert --exact --enabled-only "Open" >/dev/null 2>&1; then
+    document_action="Open"
+    break
+  fi
+  if python3 .github/scripts/ui_tap.py --assert --exact --enabled-only "Select" >/dev/null 2>&1; then
+    document_action="Select"
+    break
+  fi
+  sleep 1
+done
+shot 14-document-selected
+case "$document_action" in
+  returned)
+    echo "Document picker returned the selected document directly."
+    ;;
+  Open|Select)
+    tap_exact "$document_action"
+    ;;
+  *)
+    echo "::error title=Document picker failed::The document did not return and no enabled Open/Select confirmation was visible; see 14-document-selected.xml."
+    capture_failure "Document confirmation"
+    exit 1
+    ;;
+esac
 wait_for_text "Choose model" 20
-expect_text "ui.xml"
+expect_text "$document_name"
 tap "Remove attachment"
+# Compose needs a frame to remove the pending chip.  Assert both the document
+# name and its remove control are gone, rather than merely closing the picker.
+sleep 1
+expect_absent_text "$document_name"
+expect_absent_text "Remove attachment"
+shot 14-document-removed
 camera_handler="$(adb shell cmd package resolve-activity --brief -a android.media.action.IMAGE_CAPTURE 2>&1 | tail -n1 || true)"
 if [[ -z "$camera_handler" || "$camera_handler" == *"No activity found"* ]]; then
   echo "::warning title=Camera intent unavailable::No IMAGE_CAPTURE activity is installed in this emulator; checking the Camera tile only. Resolver: ${camera_handler:0:400}"
@@ -735,10 +917,12 @@ for provider in OpenAI Anthropic Ollama Custom Gemini; do
   expect_text "Base URL"
   expect_text "API key"
   if [[ "$provider" == "Gemini" ]]; then
-    # Focus the API-key field rather than the same-labeled Authentication chip; actions hide under the IME.
-    tap_last "API key"
-    expect_absent_text "Save"
-    expect_absent_text "Test"
+    # Use the field's unique accessibility label rather than the same-labeled Authentication chip.
+    # The action bar leaves after Compose receives the IME inset; require stable inspected absences
+    # rather than sampling one transition frame on a slow emulator.
+    tap_exact "Provider API key"
+    wait_for_absent_text "Save" 20
+    wait_for_absent_text "Test" 20
     shot 29-gemini-form-with-keyboard
     # Keep the editor open; the Models tab removes the focused connection field without sending Back.
     shot 30-provider-presets

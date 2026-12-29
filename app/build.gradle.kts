@@ -35,6 +35,9 @@ val storeUpdateUri = when (ariaiStore) {
     "bazaar" -> "bazaar://details?id=com.ariai.app"
     else -> ""
 }
+// Presence of -PariaiEmulator opts hosted x86_64 AOSP runs into a matching native ABI.
+// Ordinary handheld debug builds remain ARM-only; release builds are unchanged.
+val emulatorDebugBuild = providers.gradleProperty("ariaiEmulator").isPresent
 
 android {
     namespace = "com.ariai.app"
@@ -97,10 +100,11 @@ android {
         }
         debug {
             isMinifyEnabled = false
-            // Debug/testing builds target handheld devices only: package just arm64-v8a to keep the APK small.
-            // Release builds stay universal (all ABIs) until the pre-release artifact is produced.
+            // Keep handheld debug APKs small, but include x86_64 when CI explicitly targets
+            // an AOSP emulator (plain AOSP x86_64 images have no ARM translation layer).
             ndk {
                 abiFilters += "arm64-v8a"
+                if (emulatorDebugBuild) abiFilters += "x86_64"
             }
         }
     }

@@ -569,23 +569,23 @@ class AppViewModel(
 
     fun createNewChat(providerId: String? = null, modelId: String? = null, agentId: String? = null): String {
         val id = java.util.UUID.randomUUID().toString()
-        val selectedAgent = agentId?.let { requested -> agents.value.firstOrNull { it.id == requested } }
-        val requestedProviderId = providerId ?: selectedAgent?.providerId
-        val requestedModelId = modelId ?: selectedAgent?.modelId
-        val availableProviders = providers.value.filter { it.enabled }
-        val selectedProvider = requestedProviderId?.let { requested ->
-            availableProviders.firstOrNull { it.id == requested }
-        } ?: defaultProviderId.value?.let { requested ->
-            availableProviders.firstOrNull { it.id == requested }
-        } ?: availableProviders.firstOrNull()
-        val selectedModel = requestedModelId?.takeIf { requested -> selectedProvider?.models?.any { it.id == requested } == true }
-            ?: defaultModelId.value?.takeIf { requested -> selectedProvider?.models?.any { it.id == requested } == true }
-            ?: selectedProvider?.models?.firstOrNull()?.id
+        val selection = selectChatCreation(
+            providers = providers.value,
+            agents = agents.value,
+            request = ChatCreationRequest(
+                providerId = providerId,
+                modelId = modelId,
+                agentId = agentId,
+                defaultProviderId = defaultProviderId.value,
+                defaultModelId = defaultModelId.value
+            )
+        )
+        val selectedAgent = selection.agent
         val chat = Chat(
             id = id,
             title = selectedAgent?.name?.takeIf { it.isNotBlank() } ?: "New Chat",
-            providerId = selectedProvider?.id,
-            modelId = selectedModel,
+            providerId = selection.provider?.id,
+            modelId = selection.model?.id,
             agentId = agentId,
             temperature = selectedAgent?.temperature ?: 0.7f,
             topP = selectedAgent?.topP ?: 1.0f

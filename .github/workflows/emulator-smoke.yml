@@ -20,6 +20,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # API 24+ first boots require a 6 GiB userdata partition and 1.2x free host
+      # space. These Android-only jobs do not use the hosted .NET, Haskell, Swift,
+      # or CodeQL toolchains, so reclaim their disk first.
+      - name: Free disk space for Android emulator
+        run: |
+          echo 'Disk before removing unused hosted toolchains:'
+          df -h /
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/.ghcup \
+            /usr/share/swift \
+            /opt/hostedtoolcache/CodeQL
+          echo 'Disk after removing unused hosted toolchains:'
+          df -h /
+
       - name: Set up JDK 17
         uses: actions/setup-java@v6
         with:
@@ -31,7 +46,15 @@ jobs:
         run: |
           set -o pipefail
           chmod +x gradlew
-          ./gradlew :app:assembleDebug --stacktrace 2>&1 | tee smoke-build.log
+          ./gradlew --no-daemon --max-workers=2 -PariaiEmulator :app:assembleDebug --stacktrace 2>&1 | tee smoke-build.log
+
+      - name: Verify emulator APK native ABIs
+        run: python3 .github/scripts/verify_emulator_abi.py app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Release Gradle memory before emulator
+        run: |
+          ./gradlew --stop || true
+          free -h
 
       - name: Enable KVM
         run: |
@@ -41,7 +64,7 @@ jobs:
 
       - name: Run app on emulator
         timeout-minutes: 33
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: ./.github/actions/emulator-runner
         env:
           # Only expose the API key when a push commit message contains [live-api-test]; ordinary runs get no key.
           # Manual dispatch with live_api_test=true, or a push whose commit message contains [live-api-test].
@@ -52,13 +75,22 @@ jobs:
         with:
           api-level: 36
           arch: x86_64
-          target: google_apis
+          # These deterministic UI tests do not require Google Play services.
+          # The AOSP image avoids the GMS startup load seen in hosted logcat.
+          target: default
           profile: pixel_6
+          # Keep the emulator's 6 GiB minimum; the cleanup above supplies the
+          # free host space required to create its userdata partition.
+          # Keep the measured/base-compatible 2-core/2560-MiB configuration: the hosted
+          # runner exposes 2 CPUs and 8 GiB, so larger values overcommit it.
+          # Normalize the action-appended keys and verify the disk minimum.
+          cores: 2
+          ram-size: 2560M
+          pre-emulator-launch-script: bash .github/scripts/configure-emulator.sh
           disable-animations: true
           disable-spellchecker: true
-          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: |
-            timeout --signal=TERM --kill-after=15s 28m bash .github/scripts/smoke.sh
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -skin 540x1200
+          script: timeout --signal=TERM --kill-after=15s 28m bash .github/scripts/smoke.sh
 
       - name: Report walkthrough failures as annotations
         if: failure()
@@ -85,6 +117,7 @@ jobs:
           path: |
             smoke-out/
             smoke-build.log
+            emulator-launch.log
           if-no-files-found: ignore
           retention-days: 7
 
@@ -97,6 +130,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Keep enough space for the system image and the AVD after the Gradle build.
+      - name: Free disk space for Android emulator
+        run: |
+          echo 'Disk before removing unused hosted toolchains:'
+          df -h /
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/.ghcup \
+            /usr/share/swift \
+            /opt/hostedtoolcache/CodeQL
+          echo 'Disk after removing unused hosted toolchains:'
+          df -h /
+
       - name: Set up JDK 17
         uses: actions/setup-java@v6
         with:
@@ -108,7 +154,21 @@ jobs:
         run: |
           set -o pipefail
           chmod +x gradlew
-          ./gradlew :app:assembleDebug --stacktrace 2>&1 | tee provider-build.log
+          ./gradlew --no-daemon --max-workers=2 -PariaiEmulator -Dorg.gradle.jvmargs=-Xmx2g :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace 2>&1 | tee provider-build.log
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          test -s app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          ls -lh app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+
+      - name: Verify emulator APK native ABIs
+        run: |
+          python3 .github/scripts/verify_emulator_abi.py \
+            app/build/outputs/apk/debug/app-debug.apk \
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+
+      - name: Release Gradle memory before emulator
+        run: |
+          ./gradlew --stop || true
+          free -h
 
       - name: Enable KVM
         run: |
@@ -117,49 +177,20 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Run provider and chat UI tests
-        id: provider-chat-ui-primary
-        continue-on-error: true
         timeout-minutes: 20
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: ./.github/actions/emulator-runner
         with:
           api-level: 36
           arch: x86_64
-          target: google_apis
+          target: default
           profile: pixel_6
+          cores: 2
+          ram-size: 2560M
+          pre-emulator-launch-script: bash .github/scripts/configure-emulator.sh
           disable-animations: true
           disable-spellchecker: true
-          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -skin 540x1200
           script: bash .github/scripts/provider-chat-ui-tests.sh
-
-      - name: Check whether the provider UI test script started
-        id: provider-chat-ui-started
-        if: steps.provider-chat-ui-primary.outcome == 'failure'
-        run: |
-          if [ -s instrumentation.log ]; then
-            echo "started=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "started=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Retry UI tests after emulator setup failure
-        if: steps.provider-chat-ui-primary.outcome == 'failure' && steps.provider-chat-ui-started.outputs.started == 'false'
-        timeout-minutes: 20
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 36
-          arch: x86_64
-          target: google_apis
-          profile: pixel_6
-          disable-animations: true
-          disable-spellchecker: true
-          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: bash .github/scripts/provider-chat-ui-tests.sh
-
-      - name: Fail on provider/chat UI test failures
-        if: steps.provider-chat-ui-started.outputs.started == 'true'
-        run: |
-          echo "::error title=Provider/chat UI test failure::The test script started and failed; no emulator setup retry will mask it."
-          exit 1
 
       - name: Report UI test failures as annotations
         if: failure()
@@ -215,6 +246,9 @@ jobs:
           path: |
             instrumentation.log
             provider-build.log
+            emulator-launch.log
+            provider-boot-logcat.txt
+            provider-ready-out/
             app/build/reports/androidTests/connected/
           if-no-files-found: ignore
           retention-days: 7

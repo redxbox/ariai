@@ -1,0 +1,80 @@
+name: 'AriAi direct emulator runner'
+description: 'Launch the CI emulator without the upstream unconditional post-boot MENU keyevent.'
+
+inputs:
+  api-level:
+    description: 'Android platform and system-image API level.'
+    required: true
+  arch:
+    description: 'System-image CPU architecture.'
+    default: 'x86_64'
+  target:
+    description: 'System-image target.'
+    default: 'default'
+  profile:
+    description: 'AVD device profile.'
+    default: ''
+  avd-name:
+    description: 'AVD name.'
+    default: 'test'
+  cores:
+    description: 'Guest CPU count.'
+    default: '2'
+  ram-size:
+    description: 'Guest RAM size.'
+    default: '2560M'
+  disk-size:
+    description: 'Optional guest data partition override; the pixel_6 profile already supplies 6G.'
+    default: ''
+  build-tools:
+    description: 'Android SDK build-tools revision, matching the reviewed upstream run.'
+    default: '37.0.0'
+  force-avd-creation:
+    description: 'Recreate the AVD before launch.'
+    default: 'true'
+  emulator-port:
+    description: 'Emulator/adb port.'
+    default: '5554'
+  emulator-boot-timeout:
+    description: 'Boot deadline in seconds.'
+    default: '600'
+  emulator-options:
+    description: 'Options passed directly to the emulator binary.'
+    default: '-no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim'
+  pre-emulator-launch-script:
+    description: 'Shell command run after AVD creation and before launch.'
+    default: ''
+  disable-animations:
+    description: 'Disable window/transition/animator scales after boot.'
+    default: 'true'
+  disable-spellchecker:
+    description: 'Disable the spell checker after boot.'
+    default: 'false'
+  script:
+    description: 'Shell command executed after boot and runtime settings.'
+    required: true
+
+runs:
+  using: 'composite'
+  steps:
+    - name: 'Launch emulator and execute test script'
+      shell: bash
+      env:
+        ARIAI_API_LEVEL: ${{ inputs['api-level'] }}
+        ARIAI_ARCH: ${{ inputs.arch }}
+        ARIAI_TARGET: ${{ inputs.target }}
+        ARIAI_PROFILE: ${{ inputs.profile }}
+        ARIAI_AVD_NAME: ${{ inputs['avd-name'] }}
+        ARIAI_CORES: ${{ inputs.cores }}
+        ARIAI_RAM_SIZE: ${{ inputs['ram-size'] }}
+        ARIAI_DISK_SIZE: ${{ inputs['disk-size'] }}
+        ARIAI_BUILD_TOOLS: ${{ inputs['build-tools'] }}
+        ARIAI_FORCE_AVD_CREATION: ${{ inputs['force-avd-creation'] }}
+        ARIAI_PORT: ${{ inputs['emulator-port'] }}
+        ARIAI_BOOT_TIMEOUT: ${{ inputs['emulator-boot-timeout'] }}
+        ARIAI_EMULATOR_OPTIONS: ${{ inputs['emulator-options'] }}
+        ARIAI_PRE_LAUNCH_SCRIPT: ${{ inputs['pre-emulator-launch-script'] }}
+        ARIAI_DISABLE_ANIMATIONS: ${{ inputs['disable-animations'] }}
+        ARIAI_DISABLE_SPELLCHECKER: ${{ inputs['disable-spellchecker'] }}
+        ARIAI_TEST_SCRIPT: ${{ inputs.script }}
+      run: bash "${GITHUB_WORKSPACE}/.github/scripts/run-emulator.sh"

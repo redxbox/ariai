@@ -50,10 +50,6 @@ import java.util.concurrent.atomic.AtomicLong
 
 private const val DEFAULT_MCP_TOOL_CALL_TIMEOUT_MS = 120_000L
 
-private fun cursorParams(cursor: String?): JsonObject = buildJsonObject {
-    cursor?.let { put("cursor", it) }
-}
-
 private fun toolCallParams(name: String, arguments: JSONObject): JsonObject {
     val payload = McpToolCallParams(name = name, arguments = arguments.toKotlinJsonObject())
     return appJson.encodeToJsonElement(McpToolCallParams.serializer(), payload).jsonObject
@@ -92,8 +88,9 @@ data class MCPPrompt(
     val arguments: List<MCPPromptArgument> = emptyList()
 )
 
-private fun JsonRpcResponse.idText(): String? =
-    (id as? JsonPrimitive)?.takeIf { !it.isString }?.content
+private fun JsonRpcResponse.idText(): String? {
+    return (id as? JsonPrimitive)?.takeIf { !it.isString }?.content
+}
 
 private fun redactMcpSecret(message: String?, secret: String?): String? {
     if (message == null) return null
@@ -120,86 +117,8 @@ private fun Request.Builder.applyMcpAuthentication(server: McpServerItem): Reque
     return this
 }
 
-private fun validateMcpToolArguments(schemaJson: String, arguments: JSONObject) {
-    require(arguments.toString().length <= 4_000) { "MCP tool arguments are too large." }
-    val schema = runCatching { JSONObject(schemaJson) }.getOrElse { JSONObject() }
-    require(schema.optString("type", "object") == "object") { "MCP tool arguments must be an object." }
-    val properties = schema.optJSONObject("properties") ?: JSONObject()
-    val required = schema.optJSONArray("required") ?: JSONArray()
-    require(required.length() <= 64 && properties.length() <= 64) { "MCP tool schema exceeds the supported size." }
-    for (index in 0 until required.length()) {
-        val name = required.optString(index)
-        require(name.isNotBlank() && arguments.has(name) && !arguments.isNull(name)) {
-            "MCP tool is missing a required argument."
-        }
-    }
-    val allowAdditional = schema.optBoolean("additionalProperties", true)
-    val keys = arguments.keys()
-    var checked = 0
-    while (keys.hasNext()) {
-        require(++checked <= 64) { "MCP tool has too many arguments." }
-        val name = keys.next()
-        val property = properties.optJSONObject(name)
-        if (property == null) {
-            require(allowAdditional) { "MCP tool received an unexpected argument." }
-        } else {
-            validateMcpJsonValue(arguments.opt(name), property, 0)
-        }
-    }
-}
-
-private fun validateMcpJsonValue(value: Any?, schema: JSONObject, depth: Int) {
-    require(depth <= 8) { "MCP tool arguments are nested too deeply." }
-    if (value == null || value == JSONObject.NULL) {
-        require(schema.optString("type") == "null" || schema.isNull("type")) { "MCP tool argument has an invalid type." }
-        return
-    }
-    val expectedType = schema.optString("type")
-    val typeMatches = when (expectedType) {
-        "string" -> value is String
-        "number" -> value is Number
-        "integer" -> value is Number && value.toString().toDoubleOrNull()?.let { it % 1.0 == 0.0 } == true
-        "boolean" -> value is Boolean
-        "object" -> value is JSONObject
-        "array" -> value is JSONArray
-        "null" -> false
-        "", "any" -> true
-        else -> false
-    }
-    require(typeMatches) { "MCP tool argument has an invalid type." }
-    if (value is String) {
-        require(value.length <= schema.optInt("maxLength", 4_000).coerceIn(0, 4_000)) { "MCP tool text argument is too long." }
-        require(value.length >= schema.optInt("minLength", 0).coerceIn(0, 4_000)) { "MCP tool text argument is too short." }
-    }
-    if (value is Number) {
-        val number = value.toDouble()
-        if (schema.has("minimum")) require(number >= schema.optDouble("minimum")) { "MCP tool number is below its minimum." }
-        if (schema.has("maximum")) require(number <= schema.optDouble("maximum")) { "MCP tool number exceeds its maximum." }
-    }
-    if (value is JSONObject) {
-        val props = schema.optJSONObject("properties") ?: JSONObject()
-        val required = schema.optJSONArray("required") ?: JSONArray()
-        require(props.length() <= 64 && required.length() <= 64) { "MCP tool schema exceeds the supported size." }
-        for (index in 0 until required.length()) {
-            val name = required.optString(index)
-            require(name.isNotBlank() && value.has(name) && !value.isNull(name)) { "MCP tool is missing a required argument." }
-        }
-        val allowAdditional = schema.optBoolean("additionalProperties", true)
-        val keys = value.keys()
-        var checked = 0
-        while (keys.hasNext()) {
-            require(++checked <= 64) { "MCP tool has too many nested arguments." }
-            val name = keys.next()
-            val child = props.optJSONObject(name)
-            if (child == null) require(allowAdditional) { "MCP tool received an unexpected argument." }
-            else validateMcpJsonValue(value.opt(name), child, depth + 1)
-        }
-    }
-    if (value is JSONArray) {
-        require(value.length() <= schema.optInt("maxItems", 64).coerceIn(0, 64)) { "MCP tool array is too large." }
-        val itemSchema = schema.optJSONObject("items") ?: return
-        for (index in 0 until value.length()) validateMcpJsonValue(value.opt(index), itemSchema, depth + 1)
-    }
+private fun mcpServerUrl(server: McpServerItem): HttpUrl {
+    return server.url.toHttpUrlOrNull() ?: throw IOException("Invalid MCP server URL.")
 }
 
 /** An initialized, short-lived connection to one configured MCP server. */
@@ -230,31 +149,35 @@ class MCPConnection internal constructor(
         }
     }
 
-    suspend fun listResources(): List<MCPResource> = listResourcesAction().map { resource ->
-        resource.copy(
-            uri = redactMcpSecret(resource.uri, authSecret).orEmpty(),
-            name = redactMcpSecret(resource.name, authSecret).orEmpty(),
-            description = redactMcpSecret(resource.description, authSecret).orEmpty(),
-            mimeType = redactMcpSecret(resource.mimeType, authSecret).orEmpty()
-        )
+    suspend fun listResources(): List<MCPResource> {
+        return listResourcesAction().map { resource ->
+            resource.copy(
+                uri = redactMcpSecret(resource.uri, authSecret).orEmpty(),
+                name = redactMcpSecret(resource.name, authSecret).orEmpty(),
+                description = redactMcpSecret(resource.description, authSecret).orEmpty(),
+                mimeType = redactMcpSecret(resource.mimeType, authSecret).orEmpty()
+            )
+        }
     }
 
-    suspend fun listPrompts(): List<MCPPrompt> = listPromptsAction().map { prompt ->
-        prompt.copy(
-            name = redactMcpSecret(prompt.name, authSecret).orEmpty(),
-            description = redactMcpSecret(prompt.description, authSecret).orEmpty(),
-            arguments = prompt.arguments.map { argument ->
-                argument.copy(
-                    name = redactMcpSecret(argument.name, authSecret).orEmpty(),
-                    description = redactMcpSecret(argument.description, authSecret).orEmpty()
-                )
-            }
-        )
+    suspend fun listPrompts(): List<MCPPrompt> {
+        return listPromptsAction().map { prompt ->
+            prompt.copy(
+                name = redactMcpSecret(prompt.name, authSecret).orEmpty(),
+                description = redactMcpSecret(prompt.description, authSecret).orEmpty(),
+                arguments = prompt.arguments.map { argument ->
+                    argument.copy(
+                        name = redactMcpSecret(argument.name, authSecret).orEmpty(),
+                        description = redactMcpSecret(argument.description, authSecret).orEmpty()
+                    )
+                }
+            )
+        }
     }
 
     /** Convert discovered MCP tools to the app's provider-neutral agent-tool format. */
-    fun asChatFunctionTools(allowedToolNames: Set<String>? = null): List<ChatFunctionTool> =
-        tools.filter { allowedToolNames == null || it.displayName in allowedToolNames }.map { tool ->
+    fun asChatFunctionTools(allowedToolNames: Set<String>? = null): List<ChatFunctionTool> {
+        return tools.filter { allowedToolNames == null || it.displayName in allowedToolNames }.map { tool ->
             val untrustedMetadata = JSONObject()
                 .put("server_name", redactMcpSecret(serverName, authSecret).orEmpty())
                 .put("tool_name", redactMcpSecret(tool.displayName, authSecret).orEmpty())
@@ -273,6 +196,7 @@ class MCPConnection internal constructor(
                 callTool(tool.name, arguments)
             }
         }
+    }
 
     override fun close() = closeAction()
 }
@@ -405,52 +329,35 @@ class MCPClient(
         fun setProtocolVersion(version: String) {}
 
         suspend fun listTools(): List<MCPTool> {
-            val tools = mutableListOf<MCPTool>()
-            val seenToolNames = mutableSetOf<String>()
-            val seenCursors = mutableSetOf<String>()
-            var cursor: String? = null
-            for (page in 0 until MAX_TOOL_PAGES) {
-                val result = request("tools/list", cursorParams(cursor))
-                val array = result.optJSONArray("tools") ?: JSONArray()
-                for (index in 0 until array.length()) {
-                    if (tools.size >= MAX_TOOLS_PER_SERVER) break
-                    val item = array.optJSONObject(index) ?: continue
-                    val name = item.optString("name").trim()
+            return listMcpCatalog(
+                spec = McpCatalogPageSpec("tools/list", "tools", MAX_TOOL_PAGES, MAX_TOOLS_PER_SERVER),
+                requestPage = { method, params -> request(method, params) },
+                keyForItem = { item ->
+                    item.optString("name").trim()
                         .takeIf { candidate -> McpOutputSanitizer.isSafeIdentifier(candidate, MAX_TOOL_NAME_LENGTH) }
-                        ?: continue
-                    if (!seenToolNames.add(name)) continue
+                },
+                parseItem = { item, name ->
                     val description = McpOutputSanitizer.sanitizeForDisplay(
                         item.optString("description"),
                         MAX_TOOL_DESCRIPTION_LENGTH
                     )
                     val rawSchema = item.optJSONObject("inputSchema")?.toString()
                         ?: item.optString("inputSchema").takeIf { it.startsWith("{") }
-                    val schema = normalizeInputSchema(rawSchema)
-                    tools += MCPTool(name, description, schema)
+                    MCPTool(name, description, normalizeInputSchema(rawSchema))
                 }
-                if (tools.size >= MAX_TOOLS_PER_SERVER) break
-                val next = result.optString("nextCursor").takeIf { it.isNotBlank() } ?: break
-                if (next.length > MAX_CURSOR_LENGTH || !seenCursors.add(next)) break
-                cursor = next
-            }
-            return tools
+            )
         }
 
         suspend fun listResources(): List<MCPResource> {
-            val resources = mutableListOf<MCPResource>()
-            val seenUris = mutableSetOf<String>()
-            val seenCursors = mutableSetOf<String>()
-            var cursor: String? = null
-            for (page in 0 until MAX_CATALOG_PAGES) {
-                val result = request("resources/list", cursorParams(cursor))
-                val array = result.optJSONArray("resources") ?: JSONArray()
-                for (index in 0 until array.length()) {
-                    if (resources.size >= MAX_CATALOG_ITEMS) break
-                    val item = array.optJSONObject(index) ?: continue
-                    val rawUri = item.optString("uri").trim()
-                        .takeIf { it.isNotBlank() && it.length <= MAX_RESOURCE_URI_LENGTH && it.none { char -> char.code < 0x20 } }
-                        ?: continue
-                    if (!seenUris.add(rawUri)) continue
+            return listMcpCatalog(
+                spec = McpCatalogPageSpec("resources/list", "resources", MAX_CATALOG_PAGES, MAX_CATALOG_ITEMS),
+                requestPage = { method, params -> request(method, params) },
+                keyForItem = { item ->
+                    item.optString("uri").trim().takeIf {
+                        it.isNotBlank() && it.length <= MAX_RESOURCE_URI_LENGTH && it.none { char -> char.code < 0x20 }
+                    }
+                },
+                parseItem = { item, rawUri ->
                     val uri = McpOutputSanitizer.sanitizeForDisplay(rawUri, MAX_RESOURCE_URI_LENGTH)
                     val name = McpOutputSanitizer.sanitizeForDisplay(
                         item.optString("name"),
@@ -461,55 +368,45 @@ class MCPClient(
                         MAX_CATALOG_TEXT_LENGTH
                     )
                     val mimeType = McpOutputSanitizer.sanitizeForDisplay(item.optString("mimeType"), 128)
-                    resources += MCPResource(uri, name, description, mimeType)
+                    MCPResource(uri, name, description, mimeType)
                 }
-                if (resources.size >= MAX_CATALOG_ITEMS) break
-                val next = result.optString("nextCursor").takeIf { it.isNotBlank() } ?: break
-                if (next.length > MAX_CURSOR_LENGTH || !seenCursors.add(next)) break
-                cursor = next
-            }
-            return resources
+            )
         }
 
         suspend fun listPrompts(): List<MCPPrompt> {
-            val prompts = mutableListOf<MCPPrompt>()
-            val seenNames = mutableSetOf<String>()
-            val seenCursors = mutableSetOf<String>()
-            var cursor: String? = null
-            for (page in 0 until MAX_CATALOG_PAGES) {
-                val result = request("prompts/list", cursorParams(cursor))
-                val array = result.optJSONArray("prompts") ?: JSONArray()
-                for (index in 0 until array.length()) {
-                    if (prompts.size >= MAX_CATALOG_ITEMS) break
-                    val item = array.optJSONObject(index) ?: continue
-                    val name = item.optString("name").trim()
+            fun parseArguments(item: JSONObject): List<MCPPromptArgument> {
+                val arguments = item.optJSONArray("arguments") ?: JSONArray()
+                return (0 until minOf(arguments.length(), MAX_PROMPT_ARGUMENTS)).mapNotNull { argumentIndex ->
+                    val argument = arguments.optJSONObject(argumentIndex) ?: return@mapNotNull null
+                    val argumentName = argument.optString("name").trim()
                         .takeIf { McpOutputSanitizer.isSafeIdentifier(it, MAX_PROMPT_NAME_LENGTH) }
-                        ?: continue
-                    if (!seenNames.add(name)) continue
-                    val arguments = item.optJSONArray("arguments") ?: JSONArray()
-                    val safeArguments = (0 until minOf(arguments.length(), MAX_PROMPT_ARGUMENTS)).mapNotNull { argumentIndex ->
-                        val argument = arguments.optJSONObject(argumentIndex) ?: return@mapNotNull null
-                        val argumentName = argument.optString("name").trim()
-                            .takeIf { McpOutputSanitizer.isSafeIdentifier(it, MAX_PROMPT_NAME_LENGTH) }
-                            ?: return@mapNotNull null
-                        MCPPromptArgument(
-                            name = argumentName,
-                            description = McpOutputSanitizer.sanitizeForDisplay(argument.optString("description"), MAX_CATALOG_TEXT_LENGTH),
-                            required = argument.optBoolean("required", false)
-                        )
-                    }
-                    prompts += MCPPrompt(
-                        name = name,
-                        description = McpOutputSanitizer.sanitizeForDisplay(item.optString("description"), MAX_CATALOG_TEXT_LENGTH),
-                        arguments = safeArguments
+                        ?: return@mapNotNull null
+                    MCPPromptArgument(
+                        name = argumentName,
+                        description = McpOutputSanitizer.sanitizeForDisplay(
+                            argument.optString("description"),
+                            MAX_CATALOG_TEXT_LENGTH
+                        ),
+                        required = argument.optBoolean("required", false)
                     )
                 }
-                if (prompts.size >= MAX_CATALOG_ITEMS) break
-                val next = result.optString("nextCursor").takeIf { it.isNotBlank() } ?: break
-                if (next.length > MAX_CURSOR_LENGTH || !seenCursors.add(next)) break
-                cursor = next
             }
-            return prompts
+            return listMcpCatalog(
+                spec = McpCatalogPageSpec("prompts/list", "prompts", MAX_CATALOG_PAGES, MAX_CATALOG_ITEMS),
+                requestPage = { method, params -> request(method, params) },
+                keyForItem = { item ->
+                    item.optString("name").trim()
+                        .takeIf { McpOutputSanitizer.isSafeIdentifier(it, MAX_PROMPT_NAME_LENGTH) }
+                },
+                parseItem = { item, name ->
+                    val safeArguments = parseArguments(item)
+                    val description = McpOutputSanitizer.sanitizeForDisplay(
+                        item.optString("description"),
+                        MAX_CATALOG_TEXT_LENGTH
+                    )
+                    MCPPrompt(name = name, description = description, arguments = safeArguments)
+                }
+            )
         }
     }
 
@@ -521,7 +418,7 @@ class MCPClient(
         private val toolCallTimeoutMs: Long
     ) : MCPProtocolSession {
         private val nextId = AtomicLong(0)
-        private val endpoint = server.url.toHttpUrlOrNull() ?: throw IOException("Invalid MCP server URL.")
+        private val endpoint = mcpServerUrl(server)
         @Volatile private var sessionId: String? = null
         @Volatile private var protocolVersion: String? = null
         @Volatile private var closed = false
@@ -567,20 +464,22 @@ class MCPClient(
             }
         }
 
-        override suspend fun notify(method: String, params: JsonObject) = boundedRequest(timeoutMs) {
-            check(!closed) { "MCP connection is closed." }
-            val payload = jsonRpcNotification(method, params)
-            val request = requestBuilder(endpoint)
-                .header("Accept", "application/json, text/event-stream")
-                .header("Content-Type", "application/json")
-                .apply { sessionId?.let { header(MCP_SESSION_HEADER, it) } }
-                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
-                .build()
-            client.executeCancellable(request).use { response ->
-                rejectRedirect(response.code)
-                if (response.code !in 200..299) throw IOException("MCP server rejected client initialization (HTTP ${response.code}).")
-                response.body?.readBytesAtMost(MAX_NOTIFICATION_RESPONSE_BYTES)
-                Unit
+        override suspend fun notify(method: String, params: JsonObject): Unit {
+            return boundedRequest(timeoutMs) {
+                check(!closed) { "MCP connection is closed." }
+                val payload = jsonRpcNotification(method, params)
+                val request = requestBuilder(endpoint)
+                    .header("Accept", "application/json, text/event-stream")
+                    .header("Content-Type", "application/json")
+                    .apply { sessionId?.let { header(MCP_SESSION_HEADER, it) } }
+                    .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                client.executeCancellable(request).use { response ->
+                    rejectRedirect(response.code)
+                    if (response.code !in 200..299) throw IOException("MCP server rejected client initialization (HTTP ${response.code}).")
+                    response.body?.readBytesAtMost(MAX_NOTIFICATION_RESPONSE_BYTES)
+                    Unit
+                }
             }
         }
 
@@ -591,10 +490,12 @@ class MCPClient(
             return formatToolResult(result)
         }
 
-        private fun requestBuilder(url: HttpUrl): Request.Builder = Request.Builder()
-            .url(url)
-            .applyMcpAuthentication(server)
-            .apply { protocolVersion?.let { header(MCP_PROTOCOL_HEADER, it) } }
+        private fun requestBuilder(url: HttpUrl): Request.Builder {
+            return Request.Builder()
+                .url(url)
+                .applyMcpAuthentication(server)
+                .apply { protocolVersion?.let { header(MCP_PROTOCOL_HEADER, it) } }
+        }
 
         override fun close() {
             if (closed) return
@@ -621,7 +522,7 @@ class MCPClient(
         private val timeoutMs: Long,
         private val toolCallTimeoutMs: Long
     ) : MCPProtocolSession {
-        private val baseUrl = server.url.toHttpUrlOrNull() ?: throw IOException("Invalid MCP server URL.")
+        private val baseUrl = mcpServerUrl(server)
         private val nextId = AtomicLong(0)
         private val pending = ConcurrentHashMap<String, CompletableDeferred<JsonRpcResponse>>()
         private val earlyResponses = ConcurrentHashMap<String, JsonRpcResponse>()
@@ -668,19 +569,21 @@ class MCPClient(
             }
         }
 
-        override suspend fun notify(method: String, params: JsonObject) = boundedRequest(timeoutMs) {
-            check(!closed) { "MCP connection is closed." }
-            val target = endpoint ?: connectEventStream()
-            val request = requestBuilder(target)
-                .header("Accept", "application/json, text/event-stream")
-                .header("Content-Type", "application/json")
-                .post(jsonRpcNotification(method, params).toRequestBody(JSON_MEDIA_TYPE))
-                .build()
-            client.executeCancellable(request).use { response ->
-                rejectRedirect(response.code)
-                if (response.code !in 200..299) throw IOException("MCP SSE server rejected client initialization (HTTP ${response.code}).")
-                response.body?.readBytesAtMost(MAX_NOTIFICATION_RESPONSE_BYTES)
-                Unit
+        override suspend fun notify(method: String, params: JsonObject): Unit {
+            return boundedRequest(timeoutMs) {
+                check(!closed) { "MCP connection is closed." }
+                val target = endpoint ?: connectEventStream()
+                val request = requestBuilder(target)
+                    .header("Accept", "application/json, text/event-stream")
+                    .header("Content-Type", "application/json")
+                    .post(jsonRpcNotification(method, params).toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                client.executeCancellable(request).use { response ->
+                    rejectRedirect(response.code)
+                    if (response.code !in 200..299) throw IOException("MCP SSE server rejected client initialization (HTTP ${response.code}).")
+                    response.body?.readBytesAtMost(MAX_NOTIFICATION_RESPONSE_BYTES)
+                    Unit
+                }
             }
         }
 
@@ -791,7 +694,6 @@ class MCPClient(
         const val MAX_RESOURCE_URI_LENGTH = 2_048
         const val MAX_PROMPT_NAME_LENGTH = 128
         const val MAX_PROMPT_ARGUMENTS = 32
-        const val MAX_CURSOR_LENGTH = 1_024
         const val MAX_EARLY_SSE_RESPONSES = 64
         const val DEFAULT_REQUEST_TIMEOUT_MS = 30_000L
         const val DEFAULT_CONNECT_TIMEOUT_MS = 10_000L
@@ -803,9 +705,11 @@ class MCPClient(
         fun jsonRpcNotification(method: String, params: JsonObject): String =
             appJson.encodeToString(JsonRpcNotification.serializer(), JsonRpcNotification(method = method, params = params))
 
-        fun parseJsonResponse(raw: String): JsonRpcResponse = runCatching {
-            appJson.decodeFromString(JsonRpcResponse.serializer(), raw)
-        }.getOrElse { throw IOException("MCP server returned invalid JSON.", it) }
+        fun parseJsonResponse(raw: String): JsonRpcResponse {
+            return runCatching {
+                appJson.decodeFromString(JsonRpcResponse.serializer(), raw)
+            }.getOrElse { throw IOException("MCP server returned invalid JSON.", it) }
+        }
 
         fun resultFor(response: JsonRpcResponse, expectedId: String): JSONObject {
             if (response.jsonrpc != "2.0") throw IOException("MCP server returned an invalid JSON-RPC response.")

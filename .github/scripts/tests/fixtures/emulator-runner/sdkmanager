@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -eu
+printf 'sdkmanager:%s\n' "$*" >> "$FAKE_STATE/calls.txt"
+exit 0

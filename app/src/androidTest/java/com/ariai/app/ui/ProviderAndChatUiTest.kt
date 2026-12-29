@@ -2,7 +2,9 @@ package com.ariai.app.ui
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -492,6 +494,34 @@ class ProviderAndChatUiTest {
         compose.onNodeWithTag("provider-save").assertIsDisplayed().performClick()
         compose.waitUntil(timeoutMillis = 5_000) { savedProvider != null }
         assertEquals("OpenAI", savedProvider?.name)
+    }
+
+    @Test
+    fun providerApiKeyFocusHidesActionDockWhenImeOpensInBottomSheet() {
+        compose.setContent {
+            AriAiTheme(darkTheme = false) {
+                NewProvidersScreen(
+                    providers = emptyList(),
+                    onAddProvider = {},
+                    onAddPreset = {},
+                    onEditProvider = {},
+                    onImportProvider = {},
+                    onBack = {},
+                    fetchModels = { emptyList() },
+                    onSaveProvider = { provider, complete -> complete(provider) }
+                )
+            }
+        }
+        compose.onNodeWithText("Gemini").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("provider-save-action-bar").assertIsDisplayed()
+        compose.onNodeWithTag("provider-api-key")
+            .assertContentDescriptionEquals("Provider API key")
+            .performClick()
+            .assertIsFocused()
+        compose.waitUntil(timeoutMillis = 10_000) {
+            compose.onAllNodesWithTag("provider-save-action-bar").fetchSemanticsNodes().isEmpty() &&
+                compose.onAllNodesWithTag("provider-test-connection").fetchSemanticsNodes().isEmpty()
+        }
     }
 
     @Test

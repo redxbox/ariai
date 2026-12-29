@@ -218,6 +218,41 @@ class AIClient(
         }
     }
 
+    /** Executes the shared non-streaming HTTP envelope; provider parsing stays at the call site. */
+    private suspend fun <T> executeJsonRequest(
+        request: Request,
+        parseResponse: (JSONObject) -> T
+    ): T = suspendCancellableCoroutine { continuation ->
+        val call = client.newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (continuation.isActive) continuation.resumeWith(Result.failure(e))
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val result = runCatching {
+                    response.use { received ->
+                        val raw = received.body?.readUtf8AtMost(HttpBodyLimits.JSON_BYTES).orEmpty()
+                        if (!received.isSuccessful) {
+                            throw IOException("API Error ${received.code}: ${raw.ifBlank { received.message }.take(500)}")
+                        }
+                        if (raw.isBlank()) throw IOException("Empty response from API")
+                        parseResponse(JSONObject(raw))
+                    }
+                }
+                if (continuation.isActive) continuation.resumeWith(result)
+            }
+        })
+    }
+
+    private fun throwOnProviderError(json: JSONObject) {
+        if (!json.has("error")) return
+        val error = json.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
+            ?: json.optString("error", "Provider returned an error")
+        throw IOException(error)
+    }
+
     private suspend fun requestNonStreaming(
         provider: Provider,
         messages: List<ChatMessage>,
@@ -251,44 +286,19 @@ class AIClient(
             .addProviderHeaders(provider, modelId)
             .build()
 
-        return suspendCancellableCoroutine { continuation ->
-            val call = client.newCall(request)
-            continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    if (continuation.isActive) continuation.resumeWith(Result.failure(e))
-                }
-
-                override fun onResponse(call: Call, response: Response) {
-                    val result = runCatching {
-                        response.use { received ->
-                            val raw = received.body?.readUtf8AtMost(HttpBodyLimits.JSON_BYTES).orEmpty()
-                            if (!received.isSuccessful) {
-                                throw IOException("API Error ${received.code}: ${raw.ifBlank { received.message }.take(500)}")
-                            }
-                            if (raw.isBlank()) throw IOException("Empty response from API")
-                            val json = JSONObject(raw)
-                            reportUsage(json)
-                            if (json.has("error")) {
-                                val error = json.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
-                                    ?: json.optString("error", "Provider returned an error")
-                                throw IOException(error)
-                            }
-                            if (hasUnexecutedToolCalls(json, provider.type)) {
-                                throw IOException("The provider requested a tool call that AriAi cannot execute yet. Disable custom tools or use built-in search.")
-                            }
-                            val text = when (provider.type) {
-                                ProviderType.GEMINI -> parseGeminiResponse(json)
-                                ProviderType.ANTHROPIC -> parseAnthropicResponse(json)
-                                else -> parseOpenAINonStreaming(json)
-                            }
-                            if (text.isBlank()) throw IOException("The provider returned no text response")
-                            text
-                        }
-                    }
-                    if (continuation.isActive) continuation.resumeWith(result)
-                }
-            })
+        return executeJsonRequest(request) { json ->
+            reportUsage(json)
+            throwOnProviderError(json)
+            if (hasUnexecutedToolCalls(json, provider.type)) {
+                throw IOException("The provider requested a tool call that AriAi cannot execute yet. Disable custom tools or use built-in search.")
+            }
+            val text = when (provider.type) {
+                ProviderType.GEMINI -> parseGeminiResponse(json)
+                ProviderType.ANTHROPIC -> parseAnthropicResponse(json)
+                else -> parseOpenAINonStreaming(json)
+            }
+            if (text.isBlank()) throw IOException("The provider returned no text response")
+            text
         }
     }
 
@@ -332,38 +342,13 @@ class AIClient(
             .addProviderHeaders(provider, modelId)
             .build()
 
-        return suspendCancellableCoroutine { continuation ->
-            val call = client.newCall(request)
-            continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    if (continuation.isActive) continuation.resumeWith(Result.failure(e))
-                }
-
-                override fun onResponse(call: Call, response: Response) {
-                    val result = runCatching {
-                        response.use { received ->
-                            val raw = received.body?.readUtf8AtMost(HttpBodyLimits.JSON_BYTES).orEmpty()
-                            if (!received.isSuccessful) {
-                                throw IOException("API Error ${received.code}: ${raw.ifBlank { received.message }.take(500)}")
-                            }
-                            if (raw.isBlank()) throw IOException("Empty response from API")
-                            val json = JSONObject(raw)
-                            if (json.has("error")) {
-                                val error = json.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
-                                    ?: json.optString("error", "Provider returned an error")
-                                throw IOException(error)
-                            }
-                            val step = parseAgentStep(json, provider.type)
-                            if (step.text.isBlank() && step.toolCalls.isEmpty()) {
-                                throw IOException("The provider returned neither a reply nor a tool call")
-                            }
-                            step
-                        }
-                    }
-                    if (continuation.isActive) continuation.resumeWith(result)
-                }
-            })
+        return executeJsonRequest(request) { json ->
+            throwOnProviderError(json)
+            val step = parseAgentStep(json, provider.type)
+            if (step.text.isBlank() && step.toolCalls.isEmpty()) {
+                throw IOException("The provider returned neither a reply nor a tool call")
+            }
+            step
         }
     }
 

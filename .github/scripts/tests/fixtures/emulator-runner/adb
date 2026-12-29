@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -eu
+printf 'adb:%s\n' "$*" >> "$FAKE_STATE/calls.txt"
+if [[ " $* " == *' shell getprop sys.boot_completed '* ]]; then
+  if [[ -f "$FAKE_STATE/booted" ]]; then
+    echo 1
+  else
+    echo 0
+  fi
+fi
+if [[ " $* " == *' emu kill '* ]]; then
+  touch "$FAKE_STATE/killed"
+  if [[ -f "$FAKE_STATE/emulator.pid" ]]; then
+    kill -TERM "$(cat "$FAKE_STATE/emulator.pid")" 2>/dev/null || true
+  fi
+fi
+exit 0

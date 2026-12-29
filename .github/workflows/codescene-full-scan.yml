@@ -1,0 +1,89 @@
+name: CodeScene Full Scan
+
+on:
+  workflow_dispatch:
+    inputs:
+      trigger_analysis:
+        description: "Start a new full analysis (false exports the latest completed analysis)"
+        required: true
+        default: true
+        type: boolean
+      confirm_full_code_health:
+        description: "Confirm Full Scan Code Health is enabled if the API cannot verify it"
+        required: true
+        default: false
+        type: boolean
+
+concurrency:
+  group: codescene-full-scan-${{ vars.CODESCENE_PROJECT_ID || 'unconfigured' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  full-scan:
+    name: Scan and export the whole project
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CODESCENE_API_URL: ${{ vars.CODESCENE_API_URL }}
+      CODESCENE_PROJECT_ID: ${{ vars.CODESCENE_PROJECT_ID }}
+      CODESCENE_TOKEN: ${{ secrets.CODESCENE_TOKEN }}
+      CODESCENE_OUTPUT_DIR: /tmp/codescene-full-scan
+      TRIGGER_ANALYSIS: ${{ inputs.trigger_analysis }}
+      CONFIRM_FULL_CODE_HEALTH: ${{ inputs.confirm_full_code_health }}
+    steps:
+      - name: Check out the exporter
+        uses: actions/checkout@v7
+
+      - name: Run CodeScene full scan and export every available API page
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(
+            --output "$CODESCENE_OUTPUT_DIR"
+            --timeout-minutes 60
+            --poll-interval 15
+          )
+          if [[ "$TRIGGER_ANALYSIS" == "false" ]]; then
+            args+=(--no-trigger)
+          else
+            args+=(--trigger)
+          fi
+          if [[ "$CONFIRM_FULL_CODE_HEALTH" == "true" ]]; then
+            args+=(--confirm-full-code-health)
+          fi
+          python3 .github/scripts/codescene_full_scan.py "${args[@]}"
+
+      - name: Upload the complete report and raw JSON
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: codescene-full-scan
+          path: /tmp/codescene-full-scan
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Publish the report index and download command
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f "$CODESCENE_OUTPUT_DIR/report.md" ]]; then
+            cat "$CODESCENE_OUTPUT_DIR/report.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "# CodeScene full scan did not complete"
+              echo
+              echo "Download the diagnostic artifact and inspect polling-status.json or the workflow log."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          {
+            echo
+            echo "## Download the raw report"
+            echo
+            echo '```bash'
+            echo "gh run download $GITHUB_RUN_ID --repo $GITHUB_REPOSITORY --name codescene-full-scan --dir /tmp/codescene-full-scan"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

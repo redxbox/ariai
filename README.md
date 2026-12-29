@@ -69,6 +69,10 @@ cd ariai
 
 The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
+## CodeScene full-project reports
+
+A manual GitHub Actions workflow can trigger a full CodeScene analysis and upload the complete API-exportable dataset as an artifact for review. See [`.github/CODESCENE_FULL_SCAN.md`](.github/CODESCENE_FULL_SCAN.md) for setup, branch scope, security considerations, and download commands. No CodeScene token is stored in the repository. **This repository is public; review the artifact's potential author, issue, and internal-path data before running the workflow.**
+
 The app version is **2.3.0-stable** (`versionCode` 5). The Gradle build uses Kotlin 2.2.20 with the official Jetpack Compose compiler plugin.
 
 ## Releases (GitHub Releases)

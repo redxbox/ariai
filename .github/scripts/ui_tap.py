@@ -51,11 +51,16 @@ def visible_bounds(node: ET.Element, width: int, height: int) -> tuple[int, int,
     return (left, top, right, bottom) if right > left and bottom > top else None
 
 
+def node_enabled(node: ET.Element) -> bool:
+    return node.get("enabled", "true").casefold() != "false"
+
+
 def locate(
     xml: str,
     label: str,
     exact_only: bool = False,
     last_match: bool = False,
+    enabled_only: bool = False,
 ) -> tuple[int, int] | None:
     root = ET.fromstring(xml)
     width, height = screen_size()
@@ -63,6 +68,8 @@ def locate(
     exact: list[ET.Element] = []
     partial: list[ET.Element] = []
     for node in root.iter("node"):
+        if enabled_only and not node_enabled(node):
+            continue
         values = node_values(node)
         if any(value.casefold() == needle for value in values):
             exact.append(node)
@@ -82,14 +89,20 @@ def locate(
     return None
 
 
-def is_visible(xml: str, label: str, exact_only: bool = False) -> bool:
+def is_visible(
+    xml: str,
+    label: str,
+    exact_only: bool = False,
+    enabled_only: bool = False,
+) -> bool:
     root = ET.fromstring(xml)
     width, height = screen_size()
     needle = label.casefold()
     return any(
         (value.casefold() == needle if exact_only else needle in value.casefold())
         for node in root.iter("node")
-        if visible_bounds(node, width, height) is not None
+        if (not enabled_only or node_enabled(node))
+        and visible_bounds(node, width, height) is not None
         for value in node_values(node)
     )
 
@@ -119,8 +132,10 @@ def screen_size() -> tuple[int, int]:
     global _SCREEN_SIZE
     if _SCREEN_SIZE is None:
         output = run_adb("shell", "wm", "size")
-        match = re.search(r"(\d+)x(\d+)", output)
-        _SCREEN_SIZE = (int(match.group(1)), int(match.group(2))) if match else (1080, 2400)
+        match = re.search(r"Physical size:\s*(\d+)x(\d+)", output)
+        if match is None:
+            raise RuntimeError(f"Could not parse Physical size from `wm size`: {output.strip()!r}")
+        _SCREEN_SIZE = (int(match.group(1)), int(match.group(2)))
     return _SCREEN_SIZE
 
 
@@ -143,6 +158,7 @@ def main() -> int:
     parser.add_argument("--assert", dest="assert_only", action="store_true", help="check visibility without tapping")
     parser.add_argument("--exact", action="store_true", help="require an exact label match instead of a substring")
     parser.add_argument("--last", action="store_true", help="tap the last visible exact match before partial matches")
+    parser.add_argument("--enabled-only", action="store_true", help="ignore nodes whose enabled attribute is false")
     parser.add_argument("label", nargs="+", help="visible text or content description")
     args = parser.parse_args()
     label = " ".join(args.label)
@@ -155,11 +171,19 @@ def main() -> int:
             xml = dump_xml()
             last_xml = xml
             if args.assert_only:
-                if is_visible(xml, label, exact_only=args.exact):
+                if is_visible(
+                    xml, label, exact_only=args.exact, enabled_only=args.enabled_only
+                ):
                     print(f"VISIBLE: {label}")
                     return 0
             else:
-                position = locate(xml, label, exact_only=args.exact, last_match=args.last)
+                position = locate(
+                    xml,
+                    label,
+                    exact_only=args.exact,
+                    last_match=args.last,
+                    enabled_only=args.enabled_only,
+                )
                 if position is not None:
                     run_adb("shell", "input", "tap", str(position[0]), str(position[1]))
                     print(f"tapped {label!r} at {position}")

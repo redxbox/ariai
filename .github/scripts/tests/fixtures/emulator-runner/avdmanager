@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -eu
+printf 'avdmanager:%s\n' "$*" >> "$FAKE_STATE/calls.txt"
+name=test
+args=("$@")
+for ((index = 0; index < ${#args[@]}; index++)); do
+  if [[ "${args[$index]}" == '-n' ]]; then
+    name="${args[$((index + 1))]}"
+  fi
+done
+mkdir -p "$ANDROID_AVD_HOME/$name.avd"
+cat > "$ANDROID_AVD_HOME/$name.avd/config.ini" <<'EOF'
+hw.cpu.ncore=4
+hw.ramSize=4096M
+hw.lcd.width=1080
+hw.lcd.height=2400
+hw.lcd.density=420
+disk.dataPartition.size=6G
+EOF
