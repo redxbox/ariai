@@ -135,6 +135,42 @@ class ChatCreationPolicyTest {
         assertNull(selection.model)
     }
 
+    @Test
+    fun chatRecordUsesSelectedAgentAndModel() {
+        val selectedAgent = agent.copy(temperature = 0.2f, topP = 0.8f)
+        val chat = buildChatCreation(
+            id = "chat-id",
+            selection = ChatCreationSelection(selectedAgent, providerB, selectionModel()),
+            requestedAgentId = selectedAgent.id
+        )
+
+        assertEquals("chat-id", chat.id)
+        assertEquals(selectedAgent.name, chat.title)
+        assertEquals(providerB.id, chat.providerId)
+        assertEquals("other", chat.modelId)
+        assertEquals(selectedAgent.id, chat.agentId)
+        assertEquals(0.2f, chat.temperature, 0.0f)
+        assertEquals(0.8f, chat.topP, 0.0f)
+    }
+
+    @Test
+    fun chatRecordRetainsRequestedAgentIdAndDefaultsWithoutSelection() {
+        val chat = buildChatCreation(
+            id = "chat-id",
+            selection = ChatCreationSelection(null, null, null),
+            requestedAgentId = "deleted-agent"
+        )
+
+        assertEquals("New Chat", chat.title)
+        assertEquals("deleted-agent", chat.agentId)
+        assertNull(chat.providerId)
+        assertNull(chat.modelId)
+        assertEquals(0.7f, chat.temperature, 0.0f)
+        assertEquals(1.0f, chat.topP, 0.0f)
+    }
+
+    private fun selectionModel() = providerB.models.single()
+
     private fun select(
         request: ChatCreationRequest,
         providers: List<Provider> = defaultProviders,

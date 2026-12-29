@@ -49,7 +49,11 @@ class AppViewModel(
     private val _mcpServerRuntime = MutableStateFlow<Map<String, McpServerRuntimeState>>(emptyMap())
     val mcpServerRuntime: StateFlow<Map<String, McpServerRuntimeState>> = _mcpServerRuntime.asStateFlow()
     private val chatOptionOverrides = ConcurrentHashMap<String, ChatOptionOverride>()
-    private val pendingChatRecords = ConcurrentHashMap<String, Chat>()
+    private val chatCreationStore = ChatCreationStore(
+        saveChat = repository::saveChat,
+        getChatById = repository::getChatById,
+        warn = { error, operation -> com.ariai.app.util.AppLog.warn(error, operation) }
+    )
 
     // Preferences
     val language = prefs.languageFlow.stateIn(viewModelScope, SharingStarted.Eagerly, "en")
@@ -193,7 +197,6 @@ class AppViewModel(
     private var historyCompressionJob: Job? = null
     private var historyCompressionGeneration = 0L
     private var messagesCollectionJob: Job? = null
-    private val chatPersistenceGate = ChatPersistenceGate()
 
     private fun launchSendJob(block: suspend (Long) -> Unit) {
         _toolExecutionUpdates.value = emptyList()
@@ -307,7 +310,7 @@ class AppViewModel(
         viewModelScope.launch {
             chats.collect { persistedChats ->
                 val persistedIds = persistedChats.mapTo(mutableSetOf()) { it.id }
-                pendingChatRecords.keys.removeAll(persistedIds)
+                chatCreationStore.discardPersisted(persistedIds)
             }
         }
     }
@@ -580,19 +583,10 @@ class AppViewModel(
                 defaultModelId = defaultModelId.value
             )
         )
-        val selectedAgent = selection.agent
-        val chat = Chat(
-            id = id,
-            title = selectedAgent?.name?.takeIf { it.isNotBlank() } ?: "New Chat",
-            providerId = selection.provider?.id,
-            modelId = selection.model?.id,
-            agentId = agentId,
-            temperature = selectedAgent?.temperature ?: 0.7f,
-            topP = selectedAgent?.topP ?: 1.0f
-        )
+        val chat = buildChatCreation(id, selection, agentId)
         // Keep the selected agent/model available synchronously; the DB-backed chats flow can lag
         // navigation, and the first send must not silently fall back to a different provider.
-        pendingChatRecords[id] = chat
+        chatCreationStore.putPending(chat)
         // Set active state synchronously: callers navigate to this id immediately after return.
         cancelActiveChatStreams()
         _toolExecutionUpdates.value = emptyList()
@@ -600,29 +594,8 @@ class AppViewModel(
         messagesCollectionJob = null
         _currentChatId.value = id
         _messages.value = emptyList()
-        val saveTicket = chatPersistenceGate.begin(id)
-        viewModelScope.launch {
-            try {
-                val saved = repository.saveChat(chat)
-                val persisted = saved && repository.getChatById(id) != null
-                if (saved && !persisted) {
-                    com.ariai.app.util.AppLog.warn(
-                        IllegalStateException("New chat row was not readable after save: chatId=$id"),
-                        "create chat"
-                    )
-                }
-                chatPersistenceGate.complete(id, saveTicket, persisted)
-                if (!persisted) pendingChatRecords.remove(id)
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                pendingChatRecords.remove(id)
-                chatPersistenceGate.complete(id, saveTicket, saved = false)
-                throw cancelled
-            } catch (error: Exception) {
-                pendingChatRecords.remove(id)
-                com.ariai.app.util.AppLog.warn(error, "create chat")
-                chatPersistenceGate.complete(id, saveTicket, saved = false)
-            }
-        }
+        val saveTicket = chatCreationStore.begin(id)
+        viewModelScope.launch { chatCreationStore.persist(chat, saveTicket) }
         return id
     }
 
@@ -657,11 +630,7 @@ class AppViewModel(
         viewModelScope.launch {
             uniqueIds.forEach { id ->
                 chatOptionOverrides.remove(id)
-                pendingChatRecords.remove(id)
-                // A first chat save may still be in flight. Delete only after it completes so the
-                // insert cannot race behind the delete and resurrect the chat.
-                chatPersistenceGate.await(id)
-                chatPersistenceGate.forget(id)
+                chatCreationStore.delete(id)
                 repository.deleteChat(id)
             }
             runCatching { _generatedMediaBytes.value = repository.generatedMediaBytes() }
@@ -980,7 +949,7 @@ class AppViewModel(
         _isSending.value = true
         launchSendJob { generation ->
             try {
-                if (!chatPersistenceGate.await(chatId)) {
+                if (!chatCreationStore.await(chatId)) {
                     postAssistantError(chatId, tx("Could not save your message. Please try again."))
                     return@launchSendJob
                 }
@@ -1040,7 +1009,7 @@ class AppViewModel(
                     status = MessageStatus.ERROR,
                     parentId = retryForMessageId
                 )
-                if (chatPersistenceGate.await(chatId)) repository.saveMessage(message)
+                if (chatCreationStore.await(chatId)) repository.saveMessage(message)
                 appendMessage(message)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -1375,7 +1344,7 @@ class AppViewModel(
             var sentUserMessageId: String? = null
             var cancellationHandled = false
             try {
-                if (!chatPersistenceGate.await(chatId)) {
+                if (!chatCreationStore.await(chatId)) {
                     onUserMessageSaved(false)
                     postAssistantError(chatId, tx("Could not save your message. Please try again."))
                     return@launchSendJob
@@ -2152,7 +2121,7 @@ class AppViewModel(
 
     private fun chatForId(chatId: String?): Chat? {
         val id = chatId ?: return null
-        val chat = chatSnapshotForId(id, chats.value, pendingChatRecords) ?: return null
+        val chat = chatCreationStore.snapshot(id, chats.value) ?: return null
         val options = chatOptionOverrides[id] ?: return chat
         return chat.copy(
             temperature = options.temperature,
