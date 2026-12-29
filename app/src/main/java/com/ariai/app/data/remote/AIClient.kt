@@ -231,26 +231,10 @@ class AIClient(
             }
 
             override fun onResponse(call: Call, response: Response) {
-                val result = runCatching {
-                    response.use { received ->
-                        val raw = received.body?.readUtf8AtMost(HttpBodyLimits.JSON_BYTES).orEmpty()
-                        if (!received.isSuccessful) {
-                            throw IOException("API Error ${received.code}: ${raw.ifBlank { received.message }.take(500)}")
-                        }
-                        if (raw.isBlank()) throw IOException("Empty response from API")
-                        parseResponse(JSONObject(raw))
-                    }
-                }
+                val result = runCatching { readJsonResponse(response, parseResponse) }
                 if (continuation.isActive) continuation.resumeWith(result)
             }
         })
-    }
-
-    private fun throwOnProviderError(json: JSONObject) {
-        if (!json.has("error")) return
-        val error = json.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
-            ?: json.optString("error", "Provider returned an error")
-        throw IOException(error)
     }
 
     private suspend fun requestNonStreaming(
@@ -288,17 +272,7 @@ class AIClient(
 
         return executeJsonRequest(request) { json ->
             reportUsage(json)
-            throwOnProviderError(json)
-            if (hasUnexecutedToolCalls(json, provider.type)) {
-                throw IOException("The provider requested a tool call that AriAi cannot execute yet. Disable custom tools or use built-in search.")
-            }
-            val text = when (provider.type) {
-                ProviderType.GEMINI -> parseGeminiResponse(json)
-                ProviderType.ANTHROPIC -> parseAnthropicResponse(json)
-                else -> parseOpenAINonStreaming(json)
-            }
-            if (text.isBlank()) throw IOException("The provider returned no text response")
-            text
+            parseNonStreamingResponse(json, provider.type)
         }
     }
 
@@ -1369,24 +1343,7 @@ class AIClient(
         return providerRequestBody(JsonObject(mergedRequest), JsonObject.serializer())
     }
 
-    internal fun parseGeminiResponse(json: JSONObject): String {
-        return try {
-            val candidates = json.optJSONArray("candidates") ?: return ""
-            if (candidates.length() == 0) return ""
-            val first = candidates.getJSONObject(0)
-            val content = first.optJSONObject("content") ?: return ""
-            val parts = content.optJSONArray("parts") ?: return ""
-            if (parts.length() == 0) return ""
-            buildString {
-                for (i in 0 until parts.length()) {
-                    val part = parts.optJSONObject(i) ?: continue
-                    if (!part.optBoolean("thought", false)) append(part.optString("text", ""))
-                }
-            }
-        } catch (e: Exception) {
-            ""
-        }
-    }
+    internal fun parseGeminiResponse(json: JSONObject): String = parseGeminiResponseText(json)
 
     /** Speech or music from text. Pollinations uses GET /audio/{text}; OpenAI-style APIs use POST /audio/speech. */
     suspend fun generateAudio(
