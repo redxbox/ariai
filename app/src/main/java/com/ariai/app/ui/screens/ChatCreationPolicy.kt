@@ -2,6 +2,7 @@ package com.ariai.app.ui.screens
 
 import com.ariai.app.data.models.AIModel
 import com.ariai.app.data.models.Agent
+import com.ariai.app.data.models.Chat
 import com.ariai.app.data.models.Provider
 
 /** Requested and default values used to initialize a chat. */
@@ -45,4 +46,22 @@ internal fun selectChatCreation(
         ?: selectedProvider?.models?.firstOrNull { it.id == request.defaultModelId }
         ?: selectedProvider?.models?.firstOrNull()
     return ChatCreationSelection(selectedAgent, selectedProvider, selectedModel)
+}
+
+/** Builds the initial row without performing navigation, persistence, or other side effects. */
+internal fun buildChatCreation(
+    id: String,
+    selection: ChatCreationSelection,
+    requestedAgentId: String?
+): Chat {
+    val selectedAgent = selection.agent
+    return Chat(
+        id = id,
+        title = selectedAgent?.name?.takeIf { it.isNotBlank() } ?: "New Chat",
+        providerId = selection.provider?.id,
+        modelId = selection.model?.id,
+        agentId = requestedAgentId,
+        temperature = selectedAgent?.temperature ?: 0.7f,
+        topP = selectedAgent?.topP ?: 1.0f
+    )
 }
