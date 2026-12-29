@@ -1,18 +1,26 @@
 package com.ariai.app.util
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.net.Uri
+import android.util.Base64
+import androidx.core.content.FileProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.ariai.app.data.models.Attachment
+import com.ariai.app.data.models.AttachmentType
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -125,5 +133,122 @@ class AttachmentsExtractionTest {
             "Hello & world\nSecond\tline\nFruit\tCount\nApple\t3",
             extractDocxText(ByteArrayInputStream(archive))
         )
+    }
+
+    @Test
+    fun readsKnownTextFileThroughAttachmentReader() = runBlocking {
+        val (context, uri) = contentFile("reader.txt", "plain text".toByteArray())
+
+        val attachment = readOk(context, uri)
+
+        assertEquals(AttachmentType.TEXT, attachment.type)
+        assertEquals("plain text", attachment.textContent)
+    }
+
+    @Test
+    fun readsUnknownPlainTextThroughFallbackReader() = runBlocking {
+        val (context, uri) = contentFile("reader.unknown", "fallback text".toByteArray())
+
+        val attachment = readOk(context, uri)
+
+        assertEquals(AttachmentType.TEXT, attachment.type)
+        assertEquals("fallback text", attachment.textContent)
+    }
+
+    @Test
+    fun rejectsBinaryFileThroughFallbackReader() = runBlocking {
+        val (context, uri) = contentFile("reader-bin.unknown", byteArrayOf(0, 1, 2))
+
+        val result = readAttachment(context, uri)
+
+        assertTrue("Expected a binary-file error, got $result", result is ReadResult.Error)
+    }
+
+    @Test
+    fun readsImageThroughAttachmentReader() = runBlocking {
+        val (context, uri) = contentFile("reader.png", pngBytes())
+
+        val attachment = readOk(context, uri)
+
+        assertEquals(AttachmentType.IMAGE, attachment.type)
+        assertEquals("reader.webp", attachment.name)
+        assertEquals("image/webp", attachment.mimeType)
+        assertTrue(attachment.base64Data?.isNotEmpty() == true)
+    }
+
+    @Test
+    fun usesSuppliedTextForPdfAttachment() = runBlocking {
+        val (context, uri) = contentFile("reader.pdf", byteArrayOf(1, 2, 3))
+
+        val attachment = readOk(context, uri, "already extracted PDF")
+
+        assertEquals(AttachmentType.PDF, attachment.type)
+        assertEquals("application/pdf", attachment.mimeType)
+        assertEquals("already extracted PDF", attachment.textContent)
+    }
+
+    @Test
+    fun usesSuppliedTextForDocxAttachment() = runBlocking {
+        val (context, uri) = contentFile("reader.docx", byteArrayOf(1, 2, 3))
+
+        val attachment = readOk(context, uri, "already extracted DOCX")
+
+        assertEquals(AttachmentType.DOCX, attachment.type)
+        assertEquals(
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            attachment.mimeType
+        )
+        assertEquals("already extracted DOCX", attachment.textContent)
+    }
+
+    @Test
+    fun readsAudioBytesThroughAttachmentReader() = runBlocking {
+        val bytes = byteArrayOf(1, 2, 3, 4)
+        val (context, uri) = contentFile("reader.mp3", bytes)
+
+        val attachment = readOk(context, uri)
+
+        assertEquals(AttachmentType.AUDIO, attachment.type)
+        assertArrayEquals(bytes, Base64.decode(attachment.base64Data.orEmpty(), Base64.NO_WRAP))
+    }
+
+    @Test
+    fun readsVideoBytesThroughAttachmentReader() = runBlocking {
+        val bytes = byteArrayOf(4, 3, 2, 1)
+        val (context, uri) = contentFile("reader.mp4", bytes)
+
+        val attachment = readOk(context, uri)
+
+        assertEquals(AttachmentType.VIDEO, attachment.type)
+        assertArrayEquals(bytes, Base64.decode(attachment.base64Data.orEmpty(), Base64.NO_WRAP))
+    }
+
+    private fun contentFile(name: String, bytes: ByteArray): Pair<Context, Uri> {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory = File(context.filesDir, "generated").apply { mkdirs() }
+        val file = File(directory, name).apply { writeBytes(bytes) }
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        return context to uri
+    }
+
+    private suspend fun readOk(
+        context: Context,
+        uri: Uri,
+        extractedDocumentText: String? = null
+    ): Attachment = when (val result = readAttachment(context, uri, extractedDocumentText)) {
+        is ReadResult.Ok -> result.attachment
+        is ReadResult.Error -> throw AssertionError(result.message)
+    }
+
+    private fun pngBytes(): ByteArray {
+        val bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+        return try {
+            ByteArrayOutputStream().use { output ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+                output.toByteArray()
+            }
+        } finally {
+            bitmap.recycle()
+        }
     }
 }
