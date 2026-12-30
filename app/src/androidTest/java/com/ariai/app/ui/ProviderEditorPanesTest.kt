@@ -8,7 +8,6 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNode
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -101,7 +100,8 @@ class ProviderEditorPanesTest {
         val body = compose.onNode(hasSetTextAction())
         body.performScrollTo().performTextInput("[]")
         compose.onNodeWithText("Must be a JSON object").assertIsDisplayed()
-        body.performTextClearance().performTextInput("{}")
+        body.performTextClearance()
+        body.performTextInput("{}")
         compose.waitForIdle()
         assertTrue(compose.onAllNodesWithText("Must be a JSON object").fetchSemanticsNodes().isEmpty())
 
