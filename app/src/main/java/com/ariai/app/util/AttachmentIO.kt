@@ -6,6 +6,9 @@ import java.io.OutputStream
 import java.io.Reader
 import java.io.Writer
 
+internal const val MAX_TEXT_CHARS = 60_000
+internal const val TRUNCATION_NOTICE = "\n[Extracted text truncated to fit the response context.]"
+
 internal class AttachmentReadException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 /** Reads at most [maxChars] characters while preserving the source reader's charset decoding. */
