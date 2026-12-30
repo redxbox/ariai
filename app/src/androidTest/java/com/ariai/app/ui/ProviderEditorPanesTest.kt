@@ -63,7 +63,7 @@ class ProviderEditorPanesTest {
         compose.onNodeWithTag("provider-tab-1").performClick()
         compose.waitForIdle()
         assertEquals(5, compose.onAllNodesWithTag("provider-model-row").fetchSemanticsNodes().size)
-        compose.onNodeWithText("5 shown · 4 more models").assertIsDisplayed()
+        compose.onNodeWithText("5 shown · 4 more models").performScrollTo().assertIsDisplayed()
 
         compose.onNodeWithText("Show all 9").performScrollTo().performClick()
         compose.waitForIdle()
