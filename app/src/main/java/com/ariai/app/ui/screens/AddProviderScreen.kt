@@ -1,50 +1,28 @@
 package com.ariai.app.ui.screens
 
-import com.ariai.app.util.tx
-
-import com.ariai.app.ui.theme.*
-
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ariai.app.data.models.*
 import com.ariai.app.data.remote.ConnectionResult
 import com.ariai.app.data.remote.checkConnection
-import com.ariai.app.ui.components.ProviderBrandMark
+import com.ariai.app.ui.theme.*
+import com.ariai.app.util.tx
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.sp
 
 @OptIn(ExperimentalMaterial3Api::class)
 internal data class ProviderPreset(val labelKey: String, val type: ProviderType, val baseUrl: String, val color: Color) {
@@ -274,16 +252,21 @@ fun AddProviderScreen(
     val keyNeedsReentry = authType == ProviderAuthType.API_KEY && selectedType != ProviderType.OLLAMA &&
         initialProvider?.apiKeyNeedsReentry == true && apiKey.isBlank()
     val oauthConfigError = if (authType == ProviderAuthType.OAUTH2) oauthConfig.validationError() else null
-    val canSave = name.isNotBlank() && baseUrl.isNotBlank() && isValidJsonObject(customBody) &&
-        !keyNeedsReentry && oauthConfigError == null
-    val visibleModels = models.filter {
-        modelFilter.isBlank() || it.id.contains(modelFilter, ignoreCase = true) || it.displayName.contains(modelFilter, ignoreCase = true)
-    }
+    val canSave = ProviderSaveEligibility(
+        name = name,
+        baseUrl = baseUrl,
+        customBody = customBody,
+        keyNeedsReentry = keyNeedsReentry,
+        oauthConfigError = oauthConfigError
+    ).canSave()
     fun saveProviderDraft() {
-        val oauthNeedsInitialAuthorization = authType == ProviderAuthType.OAUTH2 && oauthState.isNullOrBlank()
-        if (sourceKey() != fetchedKey && !oauthNeedsInitialAuthorization &&
-            (!configNeedsReentry || replaceLockedConfigConfirmed)
-        ) {
+        val route = ProviderSaveRoute(
+            sourceChanged = sourceKey() != fetchedKey,
+            oauthNeedsInitialAuthorization = authType == ProviderAuthType.OAUTH2 && oauthState.isNullOrBlank(),
+            configNeedsReentry = configNeedsReentry,
+            replaceLockedConfigConfirmed = replaceLockedConfigConfirmed
+        )
+        if (route.shouldRefreshCatalog()) {
             // Refresh catalogs only when the selected authentication state can access the endpoint.
             fetchAndMerge(onDone = { list -> onSave(draftProvider(list)) })
         } else {
@@ -384,10 +367,12 @@ fun AddProviderScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 ProviderEditHeader(
-                    name = name,
-                    type = selectedType,
-                    baseUrl = baseUrl,
-                    enabled = enabled,
+                    state = ProviderEditHeaderState(
+                        name = name,
+                        type = selectedType,
+                        baseUrl = baseUrl,
+                        enabled = enabled
+                    ),
                     onToggle = { enabled = it }
                 )
                 SegmentedTabs(
@@ -402,730 +387,102 @@ fun AddProviderScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                if (tab == 0) {
-            // Connection
-            item {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = AriCard,
-                    shadowElevation = 0.dp,
-                    border = BorderStroke(0.75.dp, AriLine.copy(alpha = 0.8f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        OutlinedTextField(
-                            value = name,
-                            onValueChange = { name = it },
-                            label = { Text(tx("Name")) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(18.dp),
-                            colors = providerFieldColors(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = baseUrl,
-                            onValueChange = { baseUrl = it },
-                            label = { Text(tx("Base URL")) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(18.dp),
-                            colors = providerFieldColors(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Text(tx("Authentication"), fontWeight = FontWeight.Medium, color = AriInk)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = authType == ProviderAuthType.API_KEY,
-                                onClick = { authType = ProviderAuthType.API_KEY },
-                                label = { Text(tx("API key")) }
-                            )
-                            FilterChip(
-                                selected = authType == ProviderAuthType.OAUTH2,
-                                onClick = { authType = ProviderAuthType.OAUTH2 },
-                                label = { Text(tx("OAuth 2.0")) }
-                            )
-                        }
-                        if (authType == ProviderAuthType.API_KEY) {
-                            OutlinedTextField(
-                                value = apiKey,
-                                onValueChange = { apiKey = it },
-                                label = { Text(tx("API key")) },
-                                singleLine = true,
-                                visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
-                                trailingIcon = {
-                                    IconButton(onClick = { reveal = !reveal }) {
-                                        Icon(Icons.Default.Visibility, contentDescription = if (reveal) tx("Hide key") else tx("Show key"), tint = AriInk.copy(alpha = 0.5f))
-                                    }
-                                },
-                                shape = RoundedCornerShape(18.dp),
-                                colors = providerFieldColors(),
-                                modifier = Modifier.fillMaxWidth()
-                                    .testTag("provider-api-key")
-                                    .semantics { contentDescription = tx("Provider API key") }
-                            )
-                            Text(tx("Stored only on this device."), fontSize = 12.sp, color = AriInk.copy(alpha = 0.5f))
-                            if (keyNeedsReentry) {
-                                Text(
-                                    "${tx("The saved API key could not be unlocked.")} ${tx("Re-enter it in AI Providers and save.")}",
-                                    fontSize = 12.sp,
-                                    color = AriAccent
-                                )
-                            }
-                        } else {
-                            Text(
-                                tx("Uses OAuth 2.0 Authorization Code with PKCE for native public clients. AriAi never stores a client secret."),
-                                fontSize = 12.sp,
-                                color = AriInk.copy(alpha = 0.62f)
-                            )
-                            OutlinedTextField(
-                                value = oauthAuthorizationEndpoint,
-                                onValueChange = { oauthAuthorizationEndpoint = it.take(OAuth2Config.MAX_ENDPOINT_LENGTH) },
-                                label = { Text(tx("Authorization endpoint (HTTPS)")) },
-                                singleLine = true,
-                                isError = oauthAuthorizationEndpoint.isNotBlank() && !isValidOAuth2Endpoint(oauthAuthorizationEndpoint),
-                                shape = RoundedCornerShape(18.dp),
-                                colors = providerFieldColors(),
-                                modifier = Modifier.fillMaxWidth().testTag("provider-oauth-authorization-endpoint")
-                            )
-                            OutlinedTextField(
-                                value = oauthTokenEndpoint,
-                                onValueChange = { oauthTokenEndpoint = it.take(OAuth2Config.MAX_ENDPOINT_LENGTH) },
-                                label = { Text(tx("Token endpoint (HTTPS)")) },
-                                singleLine = true,
-                                isError = oauthTokenEndpoint.isNotBlank() && !isValidOAuth2Endpoint(oauthTokenEndpoint),
-                                shape = RoundedCornerShape(18.dp),
-                                colors = providerFieldColors(),
-                                modifier = Modifier.fillMaxWidth().testTag("provider-oauth-token-endpoint")
-                            )
-                            OutlinedTextField(
-                                value = oauthClientId,
-                                onValueChange = { oauthClientId = it.take(OAuth2Config.MAX_CLIENT_ID_LENGTH) },
-                                label = { Text(tx("OAuth client ID")) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(18.dp),
-                                colors = providerFieldColors(),
-                                modifier = Modifier.fillMaxWidth().testTag("provider-oauth-client-id")
-                            )
-                            OutlinedTextField(
-                                value = oauthScopes,
-                                onValueChange = { oauthScopes = it.take(OAuth2Config.MAX_SCOPES_LENGTH) },
-                                label = { Text(tx("Scopes (space-separated)")) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(18.dp),
-                                colors = providerFieldColors(),
-                                modifier = Modifier.fillMaxWidth().testTag("provider-oauth-scopes")
-                            )
-                            Text(tx("Redirect URI"), fontSize = 12.sp, color = AriMuted)
-                            SelectionContainer {
-                                Text(OAuth2Config.DEFAULT_REDIRECT_URI, fontSize = 13.sp, color = AriInk)
-                            }
-                            Text(
-                                if (oauthStateNeedsReentry) tx("Saved OAuth state could not be unlocked. Connect again to replace it.")
-                                else if (!oauthState.isNullOrBlank()) tx("OAuth connected; tokens are stored encrypted on this device.")
-                                else tx("Not connected. Save and connect to authorize this provider."),
-                                fontSize = 12.sp,
-                                color = if (oauthStateNeedsReentry) AriAccent else AriInk.copy(alpha = 0.62f)
-                            )
-                            OutlinedButton(
-                                onClick = { onAuthorizeOAuth(draftProvider(models)) },
-                                enabled = name.isNotBlank() && baseUrl.isNotBlank() && oauthConfigError == null,
-                                shape = RoundedCornerShape(18.dp),
-                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("provider-oauth-connect")
-                            ) { Text(tx("Connect with OAuth"), fontWeight = FontWeight.SemiBold) }
-                        }
-                        if (configNeedsReentry) {
-                            Text(
-                                "${tx("Saved provider settings could not be unlocked.")} ${tx("Re-enter the provider configuration in AI Providers and save.")}",
-                                fontSize = 12.sp,
-                                color = AriAccent
-                            )
-                            TextButton(onClick = { replaceLockedConfigConfirmed = true }) {
-                                Text(tx("Replace with current provider settings"), color = AriAccent)
-                            }
-                        }
-                        FetchModelsRow(
-                            fetching = fetching,
-                            canFetch = baseUrl.isNotBlank() && !keyNeedsReentry &&
-                                (authType == ProviderAuthType.API_KEY || (!oauthState.isNullOrBlank() && !oauthStateNeedsReentry)) &&
-                                (!configNeedsReentry || replaceLockedConfigConfirmed),
-                            status = fetchError ?: if (models.isEmpty()) null else "${models.size} ${tx("models")}",
-                            isError = fetchError != null,
-                            onFetch = { fetchAndMerge({}, showModelsWhenFetched = true) }
-                        )
-                    }
-                }
-            }
-            } else if (tab == 2) {
-            // Advanced settings tab: custom headers and body. Collapsed card kept for the same layout.
-            // Advanced: collapsed by default. Headers and body are sent to every model of this provider.
-            item {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = AriCard,
-                    shadowElevation = 0.dp,
-                    border = BorderStroke(0.75.dp, AriLine.copy(alpha = 0.8f)),
-                    modifier = Modifier.fillMaxWidth().animateContentSize(tween(220, easing = FastOutSlowInEasing))
-                ) {
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { advancedOpen = !advancedOpen }
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(tx("Advanced"), fontWeight = FontWeight.SemiBold, color = AriInk, modifier = Modifier.weight(1f))
-                            Icon(
-                                if (advancedOpen) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                contentDescription = null,
-                                tint = AriInk
-                            )
-                        }
-                        if (advancedOpen) {
-                            Column(
-                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Text(tx("Custom headers"), fontWeight = FontWeight.Medium, color = AriInk)
-                                KeyValueEditor(items = headers, onChange = { headers = it })
-                                OutlinedTextField(
-                                    value = customBody,
-                                    onValueChange = { customBody = it },
-                                    label = { Text(tx("Custom body (JSON)")) },
-                                    minLines = 2,
-                                    maxLines = 6,
-                                    isError = !isValidJsonObject(customBody),
-                                    supportingText = { if (!isValidJsonObject(customBody)) Text(tx("Must be a JSON object")) },
-                                    shape = RoundedCornerShape(18.dp),
-                                    colors = providerFieldColors(),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            } else if (tab == 1) {
-            // Models: one grouped list. Fetch fills it from the API; rows can be removed.
-            item {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = AriCard,
-                    shadowElevation = 0.dp,
-                    border = BorderStroke(0.75.dp, AriLine.copy(alpha = 0.8f)),
-                    modifier = Modifier.fillMaxWidth().animateContentSize(tween(220, easing = FastOutSlowInEasing))
-                ) {
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    if (models.isEmpty()) tx("No models yet") else "${models.size} ${tx("models")}",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = AriInk
-                                )
-                                Text(
-                                    fetchError ?: when {
-                                        models.isEmpty() -> tx("Fetch models to preview available models")
-                                        fetchedKey == sourceKey() -> tx("Models are up to date")
-                                        else -> tx("Connection changed. Fetch or save to refresh models.")
-                                    },
-                                    fontSize = 12.sp,
-                                    color = if (fetchError != null) AriAccent else AriMuted
-                                )
-                                Text(
-                                    tx("Image mode uses provider output metadata when available. Vision input alone does not mean image generation."),
-                                    fontSize = 11.sp,
-                                    color = AriMuted
-                                )
-                            }
-                        }
-                        if (models.size > 8) {
-                            OutlinedTextField(
-                                value = modelFilter,
-                                onValueChange = { modelFilter = it },
-                                placeholder = { Text(tx("Filter models")) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(18.dp),
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
-                            )
-                        }
-                        if (models.isEmpty()) {
-                            Text(tx("No models yet"), fontSize = 13.sp, color = AriMuted, modifier = Modifier.padding(16.dp))
-                        }
-                        // Only a few rows are composed by default; the rest load on expand.
-                        val collapsible = visibleModels.size > 5 && modelFilter.isBlank()
-                        val shownModels = if (collapsible && !modelsExpanded) visibleModels.take(5) else visibleModels
-                        shownModels.forEachIndexed { index, model ->
-                            if (index > 0) HorizontalDivider(color = AriTint, modifier = Modifier.padding(horizontal = 16.dp))
-                            ModelRow(
-                                model = model,
-                                color = AriInk,
-                                onToggle = { on -> models = models.map { if (it.id == model.id) it.copy(enabled = on) else it } },
-                                onEdit = { editingModel = model },
-                                onRemove = { models = models.filterNot { it.id == model.id } }
-                            )
-                        }
-                        if (collapsible) {
-                            HorizontalDivider(color = AriTint)
-                            if (!modelsExpanded) {
-                                Text(
-                                    "${shownModels.size} ${tx("shown")} · ${visibleModels.size - shownModels.size} ${tx("more models")}",
-                                    fontSize = 12.sp,
-                                    color = AriMuted,
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-                                )
-                            }
-                            TextButton(onClick = { modelsExpanded = !modelsExpanded }, modifier = Modifier.fillMaxWidth()) {
-                                Icon(
-                                    if (modelsExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                    contentDescription = if (modelsExpanded) tx("Collapse") else tx("Expand"),
-                                    tint = AriInk,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    if (modelsExpanded) tx("Show less") else "${tx("Show all")} ${visibleModels.size}",
-                                    color = AriInk,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                        HorizontalDivider(color = AriTint)
-                        TextButton(onClick = { showAddModel = true }, modifier = Modifier.fillMaxWidth()) {
-                            Icon(Icons.Default.Add, contentDescription = null, tint = AriInk, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(tx("Add model"), color = AriInk, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-            }
-
-            }
-
-            }
-        }
-    }
-}
-
-
-@Composable
-private fun ModelRow(
-    model: AIModel,
-    color: Color,
-    onToggle: (Boolean) -> Unit,
-    onEdit: () -> Unit,
-    onRemove: () -> Unit
-) {
-    Row(
-        // Tapping the row opens the capability sheet, the same as the pencil button.
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onEdit)
-            .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)
-            .testTag("provider-model-row"),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier.size(32.dp).clip(CircleShape).background(color.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(model.displayName.firstOrNull()?.uppercase() ?: "M", color = color, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                model.displayName,
-                fontWeight = FontWeight.Medium,
-                fontSize = 14.sp,
-                color = if (model.enabled) AriInk else AriMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(model.id, fontSize = 11.sp, color = AriMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val tags = buildList {
-                if (model.supportsVision) add(Triple(tx("Vision"), AriAccentSoft, AriAccent))
-                if (model.supportsAudioInput) add(Triple(tx("Audio input"), AriAccentSoft, AriAccent))
-                if (model.supportsVideoInput) add(Triple(tx("Video input"), AriAccentSoft, AriAccent))
-                if (model.supportsFunctionCalling) add(Triple(tx("Tools"), AriAccentSoft, AriAccent))
-                if (model.supportsImageGen) add(Triple(tx("Image"), AriTagAmberBg, AriTagAmberFg))
-                if (model.supportsReasoning) add(Triple(tx("Reasoning"), AriAccentSoft, AriAccent))
-                if (model.supportsVideoGen) add(Triple(tx("Video output"), AriTagAmberBg, AriTagAmberFg))
-                if (model.supportsAudioGen) add(Triple(tx("Audio output"), AriTagAmberBg, AriTagAmberFg))
-                if ("google_search" in model.builtInTools) add(Triple(tx("Search"), AriTagAmberBg, AriTagAmberFg))
-                if ("url_context" in model.builtInTools) add(Triple("URL", AriTagAmberBg, AriTagAmberFg))
-            }
-            if (tags.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 4.dp)) {
-                    tags.forEach { (label, bg, fg) -> ModelTag(label, bg, fg) }
-                }
-            }
-        }
-        Switch(
-            checked = model.enabled,
-            onCheckedChange = onToggle,
-            modifier = Modifier.testTag("provider-model-enabled"),
-            colors = SwitchDefaults.colors(checkedTrackColor = AriAccent)
-        )
-        IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.Default.Edit, contentDescription = tx("Edit capabilities"), tint = AriMuted, modifier = Modifier.size(18.dp))
-        }
-        IconButton(onClick = onRemove, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.Default.Close, contentDescription = tx("Remove model"), tint = AriMuted, modifier = Modifier.size(18.dp))
-        }
-    }
-}
-
-@Composable
-private fun ModelTag(label: String, bg: Color, fg: Color) {
-    Box(modifier = Modifier.clip(RoundedCornerShape(50)).background(bg).padding(horizontal = 8.dp, vertical = 2.dp)) {
-        Text(label, fontSize = 10.sp, color = fg, fontWeight = FontWeight.Medium)
-    }
-}
-
-/** Key/value rows for custom headers. */
-@Composable
-private fun KeyValueEditor(items: List<Pair<String, String>>, onChange: (List<Pair<String, String>>) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items.forEachIndexed { index, pair ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = pair.first,
-                    onValueChange = { key -> onChange(items.toMutableList().also { it[index] = key to pair.second }) },
-                    label = { Text(tx("Header")) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = pair.second,
-                    onValueChange = { value -> onChange(items.toMutableList().also { it[index] = pair.first to value }) },
-                    label = { Text(tx("Value")) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(onClick = { onChange(items.toMutableList().also { it.removeAt(index) }) }) {
-                    Icon(Icons.Default.Close, contentDescription = tx("Remove header"), tint = AriMuted)
-                }
-            }
-        }
-        OutlinedButton(
-            onClick = { onChange(items + ("" to "")) },
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(tx("Add header"))
-        }
-    }
-}
-
-private fun isValidJsonObject(text: String): Boolean =
-    text.isBlank() || runCatching { org.json.JSONObject(text) }.isSuccess
-
-@Composable
-private fun ToolToggleRow(title: String, subtitle: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-    Surface(shape = RoundedCornerShape(16.dp), color = AriTint, modifier = Modifier.fillMaxWidth()) {
-        Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(title, fontWeight = FontWeight.Medium, color = if (enabled) AriInk else AriMuted)
-                Text(subtitle, fontSize = 12.sp, color = AriMuted)
-            }
-            Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
-        }
-    }
-}
-
-/** Model form with the reference's three tabs: Built-in Tools, Advanced, Basic. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AddModelSheet(
-    providerId: String,
-    providerType: ProviderType,
-    onAdd: (AIModel) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var tab by remember { mutableStateOf(0) }
-    var modelId by remember { mutableStateOf("") }
-    var displayName by remember { mutableStateOf("") }
-    var isImage by remember { mutableStateOf(false) }
-    var vision by remember { mutableStateOf(false) }
-    var tools by remember { mutableStateOf(true) }
-    var search by remember { mutableStateOf(false) }
-    var urlContext by remember { mutableStateOf(false) }
-    var headers by remember { mutableStateOf(listOf<Pair<String, String>>()) }
-    var customBody by remember { mutableStateOf("") }
-    val bodyValid = isValidJsonObject(customBody)
-    val isGemini = providerType == ProviderType.GEMINI
-
-    fun submitModel() {
-        val id = modelId.trim()
-        onAdd(
-            AIModel(
-                id = id,
-                displayName = displayName.trim().ifBlank { id },
-                providerId = providerId,
-                supportsVision = vision,
-                supportsFunctionCalling = tools,
-                supportsImageGen = isImage,
-                contextWindow = 8192,
-                isCustom = true,
-                outputsText = !isImage,
-                builtInTools = listOfNotNull(
-                    "google_search".takeIf { search && isGemini },
-                    "url_context".takeIf { urlContext && isGemini }
-                ),
-                headers = headers.filter { it.first.isNotBlank() }.toMap(),
-                customBody = customBody.trim().ifBlank { null }
-            )
-        )
-    }
-
-    val sheetShape = paperSheetShape(28.dp)
-    PaperBottomSheet(
-        onDismissRequest = onDismiss,
-        shape = sheetShape,
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth()
-                .heightIn(max = 760.dp)
-                .fillMaxHeight(0.92f)
-                .navigationBarsPadding()
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    tx("Add model"),
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 18.sp,
-                    color = AriInk,
-                    modifier = Modifier.weight(1f)
-                )
-                Button(
-                    onClick = { submitModel() },
-                    enabled = modelId.isNotBlank() && bodyValid,
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AriAccent, contentColor = AriOnAccent),
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) { Text(tx("Add"), fontWeight = FontWeight.SemiBold) }
-            }
-            // Scrollable body: the add action stays reachable in the sheet header.
-            val addModelScrollState = rememberScrollState()
-            ClearFocusOnScroll(addModelScrollState)
-            Column(
-                modifier = Modifier.weight(1f).fillMaxWidth()
-                    .verticalScroll(addModelScrollState)
-                    .padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                SegmentedTabs(
-                    labels = listOf(tx("Basic"), tx("Advanced"), tx("Built-in Tools")),
-                    selected = tab,
-                    onSelect = { tab = it }
-                )
-
                 when (tab) {
-                    2 -> {
-                        Text(
-                            if (isGemini) tx("Tools the API runs for this model.") else tx("Built-in tools need the official Gemini API. Turn on a Gemini provider to use them."),
-                            fontSize = 12.sp, color = AriMuted
+                    0 -> item {
+                        val catalogAccess = ProviderCatalogAccess(
+                            baseUrl = baseUrl,
+                            authType = authType,
+                            keyNeedsReentry = keyNeedsReentry,
+                            oauthState = oauthState,
+                            oauthStateNeedsReentry = oauthStateNeedsReentry,
+                            configNeedsReentry = configNeedsReentry,
+                            replaceLockedConfigConfirmed = replaceLockedConfigConfirmed
                         )
-                        ToolToggleRow(tx("Search"), tx("Google Search grounding"), search, enabled = isGemini) { search = it }
-                        ToolToggleRow(tx("URL context"), tx("Read the links in the message"), urlContext, enabled = isGemini) { urlContext = it }
+                        ProviderConfigurationPane(
+                            state = ProviderConfigurationPaneState(
+                                name = name,
+                                baseUrl = baseUrl,
+                                authentication = ProviderAuthenticationState(
+                                    type = authType,
+                                    apiKey = ProviderApiKeyState(
+                                        value = apiKey,
+                                        reveal = reveal,
+                                        needsReentry = keyNeedsReentry
+                                    ),
+                                    oauth = ProviderOAuthState(
+                                        authorizationEndpoint = oauthAuthorizationEndpoint,
+                                        tokenEndpoint = oauthTokenEndpoint,
+                                        clientId = oauthClientId,
+                                        scopes = oauthScopes,
+                                        stateJson = oauthState,
+                                        stateNeedsReentry = oauthStateNeedsReentry,
+                                        canConnect = name.isNotBlank() && baseUrl.isNotBlank() && oauthConfigError == null
+                                    )
+                                ),
+                                showLockedConfig = configNeedsReentry,
+                                fetch = ProviderFetchState(
+                                    fetching = fetching,
+                                    canFetch = catalogAccess.canFetchModels(),
+                                    status = fetchError ?: if (models.isEmpty()) null else "${models.size} ${tx("models")}",
+                                    isError = fetchError != null
+                                )
+                            ),
+                            actions = ProviderConfigurationPaneActions(
+                                onNameChange = { name = it },
+                                onBaseUrlChange = { baseUrl = it },
+                                onAuthTypeChange = { authType = it },
+                                apiKey = ProviderApiKeyActions(
+                                    onValueChange = { apiKey = it },
+                                    onRevealChange = { reveal = it }
+                                ),
+                                oauth = ProviderOAuthActions(
+                                    onAuthorizationEndpointChange = { oauthAuthorizationEndpoint = it },
+                                    onTokenEndpointChange = { oauthTokenEndpoint = it },
+                                    onClientIdChange = { oauthClientId = it },
+                                    onScopesChange = { oauthScopes = it },
+                                    onConnect = { onAuthorizeOAuth(draftProvider(models)) }
+                                ),
+                                onReplaceLockedConfig = { replaceLockedConfigConfirmed = true },
+                                onFetchModels = { fetchAndMerge({}, showModelsWhenFetched = true) }
+                            )
+                        )
                     }
-                    1 -> {
-                        Text(tx("Extra headers for this model only."), fontSize = 12.sp, color = AriMuted)
-                        KeyValueEditor(items = headers, onChange = { headers = it })
-                        OutlinedTextField(
-                            value = customBody,
-                            onValueChange = { customBody = it },
-                            label = { Text(tx("Custom body (JSON)")) },
-                            placeholder = { Text("{\"temperature\": 0.2}") },
-                            minLines = 3,
-                            maxLines = 6,
-                            isError = !bodyValid,
-                            supportingText = { if (!bodyValid) Text(tx("Must be a JSON object")) },
-                            shape = RoundedCornerShape(18.dp),
-                            colors = providerFieldColors(),
-                            modifier = Modifier.fillMaxWidth()
+                    2 -> item {
+                        ProviderAdvancedPane(
+                            state = ProviderAdvancedPaneState(
+                                expanded = advancedOpen,
+                                headers = headers,
+                                customBody = customBody,
+                                bodyValid = isValidJsonObject(customBody)
+                            ),
+                            actions = ProviderAdvancedPaneActions(
+                                onExpandedChange = { advancedOpen = it },
+                                onHeadersChange = { headers = it },
+                                onCustomBodyChange = { customBody = it }
+                            )
                         )
                     }
-                    else -> {
-                        OutlinedTextField(
-                            value = modelId, onValueChange = { modelId = it }, label = { Text(tx("Model ID")) },
-                            singleLine = true, shape = RoundedCornerShape(18.dp), colors = providerFieldColors(),
-                            modifier = Modifier.fillMaxWidth()
+                    1 -> item {
+                        ProviderModelsPane(
+                            state = ProviderModelsPaneState(
+                                models = models,
+                                filter = modelFilter,
+                                expanded = modelsExpanded,
+                                fetchError = fetchError,
+                                sourceChanged = fetchedKey != sourceKey()
+                            ),
+                            actions = ProviderModelsPaneActions(
+                                onFilterChange = { modelFilter = it },
+                                onExpandedChange = { modelsExpanded = it },
+                                onModelToggle = { id, enabled ->
+                                    models = models.map { if (it.id == id) it.copy(enabled = enabled) else it }
+                                },
+                                onEditModel = { editingModel = it },
+                                onRemoveModel = { id -> models = models.filterNot { it.id == id } },
+                                onAddModel = { showAddModel = true }
+                            )
                         )
-                        OutlinedTextField(
-                            value = displayName, onValueChange = { displayName = it }, label = { Text(tx("Display name (optional)")) },
-                            singleLine = true, shape = RoundedCornerShape(18.dp), colors = providerFieldColors(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Text(tx("Type"), fontSize = 12.sp, color = AriMuted)
-                        SegmentedTabs(
-                            labels = listOf(tx("Chat"), tx("Image")),
-                            selected = if (isImage) 1 else 0,
-                            onSelect = { isImage = it == 1 }
-                        )
-                        Text(
-                            tx("Image generation is separate from Vision input. If API metadata is missing, mark this as Image only when the model can create images."),
-                            fontSize = 12.sp,
-                            color = AriMuted
-                        )
-                        ToolToggleRow(tx("Accepts images"), tx("Vision input"), vision, enabled = true) { vision = it }
-                        ToolToggleRow(tx("Tool calling"), tx("Function calling"), tools, enabled = true) { tools = it }
                     }
-                }
-                Spacer(Modifier.height(4.dp))
-            }
-
-        }
-    }
-}
-
-/** Fetch models from the API, with the status or error underneath. */
-@Composable
-private fun FetchModelsRow(fetching: Boolean, canFetch: Boolean, status: String?, isError: Boolean, onFetch: () -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(
-            onClick = onFetch,
-            enabled = !fetching && canFetch,
-            shape = RoundedCornerShape(50),
-            border = androidx.compose.foundation.BorderStroke(1.dp, AriLine)
-        ) {
-            Icon(Icons.Default.Refresh, contentDescription = null, tint = AriInk, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(if (fetching) tx("Loading…") else tx("Fetch models"), color = AriInk, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-        }
-        if (status != null) {
-            Text(status, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (isError) AriAccent else AriInk)
-        }
-    }
-}
-
-@Composable
-private fun providerFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = AriMuted,
-    unfocusedBorderColor = AriLine,
-    focusedLabelColor = AriMuted,
-    unfocusedLabelColor = AriMuted,
-    cursorColor = MaterialTheme.colorScheme.primary,
-    focusedContainerColor = AriCard,
-    unfocusedContainerColor = AriCard,
-    errorBorderColor = AriError,
-    errorLabelColor = AriError,
-    errorSupportingTextColor = AriError
-)
-
-@Composable
-private fun ProviderEditHeader(
-    name: String,
-    type: ProviderType,
-    baseUrl: String,
-    enabled: Boolean,
-    onToggle: (Boolean) -> Unit
-) {
-    val host = remember(baseUrl) {
-        runCatching { java.net.URI(baseUrl.trim()).host }.getOrNull()?.removePrefix("www.").orEmpty()
-    }
-    val displayName = name.trim().ifBlank { tx("New provider") }
-    Surface(
-        shape = RoundedCornerShape(26.dp),
-        color = AriCard,
-        shadowElevation = 1.dp,
-        border = BorderStroke(0.75.dp, AriLine.copy(alpha = 0.65f)),
-        modifier = Modifier.fillMaxWidth().testTag("provider-edit-header")
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            ProviderBrandMark(type = type, name = displayName, size = 42.dp)
-            Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    displayName,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 16.sp,
-                    color = AriInk,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    listOf(providerTypeLabel(type), host).filter { it.isNotBlank() }.joinToString(" · "),
-                    fontSize = 12.sp,
-                    color = AriMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Switch(
-                checked = enabled,
-                onCheckedChange = onToggle,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = AriOnAccent,
-                    checkedTrackColor = AriMuted,
-                    checkedBorderColor = AriMuted,
-                    uncheckedThumbColor = AriMuted,
-                    uncheckedTrackColor = AriTint,
-                    uncheckedBorderColor = AriLine
-                )
-            )
-        }
-    }
-}
-
-@Composable
-private fun SegmentedTabs(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    val trackColor = AriTint.copy(alpha = 0.56f)
-    val trackBorder = AriLine.copy(alpha = 0.62f)
-    val activeColor = AriFold.copy(alpha = 0.78f)
-    val activeTextColor = AriInk
-    val inactiveTextColor = AriMuted
-    val tabShape = RoundedCornerShape(16.dp)
-
-    Surface(
-        modifier = Modifier.fillMaxWidth().testTag("provider-segmented-tabs"),
-        shape = RoundedCornerShape(22.dp),
-        color = trackColor,
-        border = BorderStroke(1.dp, trackBorder),
-        tonalElevation = 0.dp
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(3.dp)
-                .animateContentSize(tween(220, easing = FastOutSlowInEasing)),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            labels.forEachIndexed { index, label ->
-                val isSelected = index == selected
-                val tabColor by animateColorAsState(
-                    targetValue = if (isSelected) activeColor else Color.Transparent,
-                    animationSpec = tween(180, easing = FastOutSlowInEasing),
-                    label = "provider-tab-background"
-                )
-                val textColor by animateColorAsState(
-                    targetValue = if (isSelected) activeTextColor else inactiveTextColor,
-                    animationSpec = tween(180, easing = FastOutSlowInEasing),
-                    label = "provider-tab-foreground"
-                )
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(38.dp)
-                        .clip(tabShape)
-                        .background(tabColor)
-                        .clickable { onSelect(index) }
-                        .testTag("provider-tab-$index"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(label, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = textColor)
                 }
             }
         }

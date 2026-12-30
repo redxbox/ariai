@@ -20,6 +20,7 @@ concurrency:
 
 permissions:
   contents: read
+  checks: write
 
 jobs:
   full-scan:
@@ -87,3 +88,60 @@ jobs:
             echo "gh run download $GITHUB_RUN_ID --repo $GITHUB_REPOSITORY --name codescene-full-scan --dir /tmp/codescene-full-scan"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish the report in the check-run output
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          report="$CODESCENE_OUTPUT_DIR/report.md"
+          if [[ ! -f "$report" ]]; then
+            echo "No completed report to publish."
+            exit 0
+          fi
+          mapfile -t check_runs < <(
+            gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" --jq \
+              ".check_runs[] | select(.name == \"Scan and export the whole project\" and .status == \"in_progress\" and (.details_url | contains(\"/actions/runs/$GITHUB_RUN_ID/job/\"))) | .id"
+          )
+          if [[ ${#check_runs[@]} -ne 1 ]]; then
+            echo "::error::Expected one full-scan check run, found ${#check_runs[@]}."
+            exit 1
+          fi
+          python3 - "$report" "$CODESCENE_OUTPUT_DIR/files.json" /tmp/codescene-check-run.json <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          def limited(text, label):
+              if len(text) <= 60_000:
+                  return text
+              return text[:59_900] + f"\n\n[{label} truncated; download the artifact for complete data.]\n"
+
+          summary = limited(Path(sys.argv[1]).read_text(encoding="utf-8"), "Report")
+          files_path = Path(sys.argv[2])
+          details = "No file-level Code Health data exported."
+          if files_path.is_file():
+              files = json.loads(files_path.read_text(encoding="utf-8")).get("files", [])
+              files = [item for item in files if isinstance(item, dict)]
+              def score(item):
+                  health = item.get("code_health") or {}
+                  if not isinstance(health, dict):
+                      return float("inf")
+                  try:
+                      return float(health.get("current_score"))
+                  except (TypeError, ValueError):
+                      return float("inf")
+              keys = ("path", "lines_of_code", "change_frequency", "code_health", "code_health_rule_violations")
+              lowest = [
+                  {key: item[key] for key in keys if key in item}
+                  for item in sorted(files, key=score)[:10]
+              ]
+              details = limited(json.dumps({"lowest_scored_files": lowest}, indent=2), "File findings")
+          Path(sys.argv[3]).write_text(json.dumps({
+              "output": {"title": "CodeScene full scan", "summary": summary, "text": details}
+          }), encoding="utf-8")
+          PY
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/check-runs/${check_runs[0]}" \
+            --input /tmp/codescene-check-run.json --silent
