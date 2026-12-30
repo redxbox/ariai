@@ -7,8 +7,6 @@ import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
-import java.net.Inet4Address
-import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.URI
 import java.net.UnknownHostException
@@ -17,44 +15,10 @@ import java.util.concurrent.TimeUnit
 private val PUBLIC_ADDRESS_DNS = object : Dns {
     override fun lookup(hostname: String): List<InetAddress> {
         val addresses = InetAddress.getAllByName(hostname).toList()
-        if (addresses.isEmpty() || addresses.any { !isPublicInternetAddress(it) }) {
+        if (addresses.isEmpty() || addresses.any { !PublicInternetAddressPolicy.allows(it) }) {
             throw UnknownHostException("URL host resolved to a non-public IP address")
         }
         return addresses
-    }
-}
-
-private fun isPublicInternetAddress(address: InetAddress): Boolean {
-    if (address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress ||
-        address.isSiteLocalAddress || address.isMulticastAddress
-    ) return false
-    val bytes = address.address.map { it.toInt() and 0xff }
-    return when (address) {
-        is Inet4Address -> {
-            val a = bytes[0]
-            val b = bytes[1]
-            val c = bytes[2]
-            !(a == 0 || a == 10 || a == 127 || a >= 224 ||
-                a == 100 && b in 64..127 ||
-                a == 169 && b == 254 ||
-                a == 172 && b in 16..31 ||
-                a == 192 && (b == 0 || b == 168) ||
-                a == 192 && b == 0 && c == 2 ||
-                a == 192 && b == 88 && c == 99 ||
-                a == 198 && (b == 18 || b == 19) ||
-                a == 198 && b == 51 && c == 100 ||
-                a == 203 && b == 0 && c == 113)
-        }
-        is Inet6Address -> {
-            val first = bytes[0]
-            val second = bytes[1]
-            val globalUnicast = (first and 0xe0) == 0x20 // 2000::/3
-            val documentation = first == 0x20 && second == 0x01 && bytes[2] == 0x0d && bytes[3] == 0xb8
-            val transitionRange = first == 0x20 && second == 0x01 && bytes[2] == 0x00 && bytes[3] == 0x00 ||
-                first == 0x20 && second == 0x02
-            globalUnicast && !documentation && !transitionRange
-        }
-        else -> false
     }
 }
 
@@ -179,7 +143,7 @@ class PublicUrlFetcher {
         val lookupHost = host.removePrefix("[").removeSuffix("]")
         val addresses = runCatching { InetAddress.getAllByName(lookupHost) }
             .getOrElse { throw IOException("URL host could not be resolved", it) }
-        if (addresses.isEmpty() || addresses.any { !isPublicInternetAddress(it) }) {
+        if (addresses.isEmpty() || addresses.any { !PublicInternetAddressPolicy.allows(it) }) {
             throw IOException("Private and local IP addresses are not allowed")
         }
         return uri
