@@ -11,63 +11,151 @@ private val SENSITIVE_GITHUB_NAMES = setOf(
     ".git-credentials", ".netrc", ".npmrc", ".pypirc", ".ssh", "id_rsa", "id_ed25519", "id_ecdsa",
     "authorized_keys", "credentials.json", "secrets.json"
 )
+private val SENSITIVE_GITHUB_EXTENSIONS = listOf(
+    ".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"
+)
 
-private fun hasInvalidGitHubPathSegments(path: String): Boolean =
-    path.split('/').any { it == ".." || it.isBlank() }
+/** A normalized repository path and the segment rules shared by files and folders. */
+private data class GitHubRepositoryPath(val value: String) {
+    fun exceedsMaxLength(): Boolean {
+        return value.length > 500
+    }
+
+    fun hasInvalidSegments(): Boolean {
+        return segments().any { segment -> segment.isInvalid() }
+    }
+
+    fun isSensitive(): Boolean {
+        return segments().any { segment -> segment.isSensitive() }
+    }
+
+    fun requireAllowed() {
+        if (isSensitive()) {
+            throw IOException("Sensitive files are not available through the repository reader")
+        }
+    }
+
+    private fun segments(): List<GitHubPathSegment> {
+        return value.split('/').map(::GitHubPathSegment)
+    }
+}
+
+private data class GitHubPathSegment(val value: String) {
+    fun isInvalid(): Boolean {
+        if (value == "..") return true
+        return value.isBlank()
+    }
+
+    fun isSensitive(): Boolean {
+        val name = value.lowercase()
+        if (name.startsWith(".env")) return true
+        if (name.contains("secret")) return true
+        if (name.contains("credential")) return true
+        if (name in SENSITIVE_GITHUB_NAMES) return true
+        for (extension in SENSITIVE_GITHUB_EXTENSIONS) {
+            if (name.endsWith(extension)) return true
+        }
+        return false
+    }
+}
+
+/** Raw folder input, including the client's trimming and validation error. */
+private data class GitHubFolderPath(private val rawValue: String?) {
+    fun normalize(): String? {
+        val path = normalizedPath() ?: return null
+        validate(path)
+        return path.value
+    }
+
+    private fun normalizedPath(): GitHubRepositoryPath? {
+        val value = rawValue?.trim()?.trim('/') ?: return null
+        if (value.isBlank()) return null
+        return GitHubRepositoryPath(value)
+    }
+
+    private fun validate(path: GitHubRepositoryPath) {
+        if (path.exceedsMaxLength()) throw IOException("Invalid repository folder path")
+        if (path.hasInvalidSegments()) throw IOException("Invalid repository folder path")
+    }
+}
+
+/** Raw file input; only one leading slash is removed, as in the repository reader. */
+private data class GitHubFilePath(private val rawValue: String) {
+    fun normalize(): String {
+        val path = GitHubRepositoryPath(rawValue.trim().removePrefix("/"))
+        validate(path)
+        return path.value
+    }
+
+    private fun validate(path: GitHubRepositoryPath) {
+        if (path.value.isBlank()) throw IOException("Invalid repository path")
+        if (path.exceedsMaxLength()) throw IOException("Invalid repository path")
+        if (path.hasInvalidSegments()) throw IOException("Invalid repository path")
+    }
+}
+
+/** An already normalized optional prefix used while filtering a tree. */
+private data class GitHubPathPrefix(val value: String?)
 
 internal fun normalizeGitHubFolderPath(rawPathPrefix: String?): String? {
-    val path = rawPathPrefix?.trim()?.trim('/')?.takeIf { it.isNotBlank() }
-    if (path != null && (path.length > 500 || hasInvalidGitHubPathSegments(path))) {
-        throw IOException("Invalid repository folder path")
-    }
-    return path
+    return GitHubFolderPath(rawPathPrefix).normalize()
 }
 
 internal fun normalizeGitHubFilePath(rawPath: String): String {
-    val path = rawPath.trim().removePrefix("/")
-    if (path.isBlank() || path.length > 500 || hasInvalidGitHubPathSegments(path)) {
-        throw IOException("Invalid repository path")
-    }
-    return path
+    return GitHubFilePath(rawPath).normalize()
 }
 
-private fun hasSensitiveGitHubName(name: String): Boolean =
-    name.startsWith(".env") || name.contains("secret") || name.contains("credential") ||
-        name in SENSITIVE_GITHUB_NAMES
-
-private fun hasSensitiveGitHubExtension(name: String): Boolean =
-    name.endsWith(".pem") || name.endsWith(".key") || name.endsWith(".p12") ||
-        name.endsWith(".pfx") || name.endsWith(".jks") || name.endsWith(".keystore")
-
-private fun isSensitiveGitHubSegment(segment: String): Boolean {
-    val name = segment.lowercase()
-    return hasSensitiveGitHubName(name) || hasSensitiveGitHubExtension(name)
+internal fun isSensitiveGitHubPath(path: String): Boolean {
+    return GitHubRepositoryPath(path).isSensitive()
 }
-
-internal fun isSensitiveGitHubPath(path: String): Boolean =
-    path.split('/').any(::isSensitiveGitHubSegment)
 
 internal fun requireGitHubFilePathAllowed(path: String) {
-    if (isSensitiveGitHubPath(path)) {
-        throw IOException("Sensitive files are not available through the repository reader")
+    GitHubRepositoryPath(path).requireAllowed()
+}
+
+private fun matchesGitHubPathPrefix(
+    path: GitHubRepositoryPath,
+    pathPrefix: GitHubPathPrefix
+): Boolean {
+    val prefix = pathPrefix.value
+    if (prefix == null) return true
+    if (path.value == prefix) return true
+    return path.value.startsWith("$prefix/")
+}
+
+private class GitHubTreeEntry(private val item: JSONObject) {
+    fun formattedPath(pathPrefix: GitHubPathPrefix): String? {
+        if (item.optString("type") != "blob") return null
+        val path = item.optString("path")
+        if (path.isBlank()) return null
+        if (!matchesGitHubPathPrefix(GitHubRepositoryPath(path), pathPrefix)) return null
+        return path + sizeSuffix()
+    }
+
+    private fun sizeSuffix(): String {
+        val size = item.optLong("size", -1L)
+        if (size < 0) return ""
+        return "  ($size bytes)"
     }
 }
 
-private fun matchesGitHubPathPrefix(path: String, pathPrefix: String?): Boolean =
-    pathPrefix == null || path == pathPrefix || path.startsWith("$pathPrefix/")
-
-private fun gitHubTreePath(item: JSONObject?, pathPrefix: String?): String? {
-    if (item == null || item.optString("type") != "blob") return null
-    val path = item.optString("path").takeIf { it.isNotBlank() } ?: return null
-    if (!matchesGitHubPathPrefix(path, pathPrefix)) return null
-    val size = item.optLong("size", -1L)
-    return "$path${if (size >= 0) "  ($size bytes)" else ""}"
+private fun gitHubTreePath(item: JSONObject?, pathPrefix: GitHubPathPrefix): String? {
+    if (item == null) return null
+    return GitHubTreeEntry(item).formattedPath(pathPrefix)
 }
 
-internal fun gitHubTreePaths(tree: JSONArray, pathPrefix: String?): List<String> =
-    (0 until tree.length()).mapNotNull { index ->
-        gitHubTreePath(tree.optJSONObject(index), pathPrefix)
+private fun gitHubTreePaths(tree: JSONArray, pathPrefix: GitHubPathPrefix): List<String> {
+    val paths = mutableListOf<String>()
+    for (index in 0 until tree.length()) {
+        val path = gitHubTreePath(tree.optJSONObject(index), pathPrefix)
+        if (path != null) paths.add(path)
     }
+    return paths
+}
+
+internal fun gitHubTreePaths(tree: JSONArray, pathPrefix: String?): List<String> {
+    return gitHubTreePaths(tree, GitHubPathPrefix(pathPrefix))
+}
 
 private fun validateGitHubFileMetadata(content: JSONObject) {
     val size = content.optLong("size", -1L)
@@ -78,21 +166,26 @@ private fun validateGitHubFileMetadata(content: JSONObject) {
     }
 }
 
-private fun decodeGitHubBase64(encoded: String): ByteArray =
-    try {
-        Base64.getDecoder().decode(encoded)
-    } catch (e: Exception) {
-        throw IOException("Could not decode file contents", e)
+/** Base64 input owns the decoding failure and its public error message. */
+private data class GitHubEncodedContent(val value: String) {
+    fun decode(): ByteArray {
+        return try {
+            Base64.getDecoder().decode(value)
+        } catch (e: Exception) {
+            throw IOException("Could not decode file contents", e)
+        }
     }
-
-private fun isBinaryGitHubCharacter(character: Char): Boolean =
-    character.code < 0x20 && character != '\n' && character != '\r' && character != '\t'
+}
 
 private fun decodeGitHubText(bytes: ByteArray): String {
     val text = bytes.toString(Charsets.UTF_8)
-    if (text.any(::isBinaryGitHubCharacter)) {
-        throw IOException("Binary files cannot be read as source text")
+    val hasBinaryCharacter = text.any { character ->
+        when (character) {
+            '\n', '\r', '\t' -> false
+            else -> character.code < 0x20
+        }
     }
+    if (hasBinaryCharacter) throw IOException("Binary files cannot be read as source text")
     return text
 }
 
@@ -100,7 +193,7 @@ private fun decodeGitHubText(bytes: ByteArray): String {
 internal fun decodeGitHubFileContent(content: JSONObject): String {
     validateGitHubFileMetadata(content)
     val encoded = content.optString("content").replace("\n", "").replace("\r", "")
-    val bytes = decodeGitHubBase64(encoded)
+    val bytes = GitHubEncodedContent(encoded).decode()
     if (bytes.size.toLong() > GITHUB_MAX_FILE_BYTES) {
         throw IOException("File is larger than ${GITHUB_MAX_FILE_BYTES / 1024} KB")
     }
