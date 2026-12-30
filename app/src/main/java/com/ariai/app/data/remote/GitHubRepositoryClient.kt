@@ -9,10 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.net.URI
-import java.net.URLDecoder
 import java.net.URLEncoder
-import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -31,67 +28,15 @@ class GitHubRepositoryClient {
 
     data class Repository(val owner: String, val name: String, val ref: String? = null) {
         init {
-            require(isRepositoryComponent(owner) && isRepositoryComponent(name)) { "Invalid GitHub repository identity" }
-            require(ref == null || isSafeRef(ref)) { "Invalid GitHub reference" }
+            require(isGitHubRepositoryComponent(owner) && isGitHubRepositoryComponent(name)) { "Invalid GitHub repository identity" }
+            require(ref == null || isSafeGitHubRef(ref)) { "Invalid GitHub reference" }
         }
 
         val key: String get() = "$owner/$name"
         val cacheKey: String get() = "$key@${ref.orEmpty()}"
 
         companion object {
-            fun fromUserText(text: String): Repository? {
-                val raw = Regex("https?://(?:www\\.)?github\\.com/[^\\s<>\\\"]+", RegexOption.IGNORE_CASE)
-                    .find(text)?.value?.trimEnd('.', ',', ';', ')', ']', '،', '؛')?.takeIf { it.length <= 2_048 } ?: return null
-                val uri = runCatching { URI(raw) }.getOrNull() ?: return null
-                val host = uri.host?.lowercase()
-                if (uri.userInfo != null || (host != "github.com" && host != "www.github.com")) return null
-                val parts = uri.path.trim('/').split('/').filter { it.isNotBlank() }
-                if (parts.size < 2) return null
-                val owner = parts[0]
-                val name = parts[1].removeSuffix(".git")
-                if (!isRepositoryComponent(owner) || !isRepositoryComponent(name)) return null
-
-                val refParams = uri.rawQuery.orEmpty().split('&').mapNotNull { parameter ->
-                    val key = decodeQueryComponent(parameter.substringBefore('=')) ?: return@mapNotNull null
-                    if (!key.equals("ref", ignoreCase = true)) return@mapNotNull null
-                    decodeQueryComponent(parameter.substringAfter('=', missingDelimiterValue = ""))
-                }
-                if (uri.rawQuery.orEmpty().split('&').any { parameter ->
-                        (decodeQueryComponent(parameter.substringBefore('=')) ?: "").equals("ref", ignoreCase = true)
-                    } && (refParams.size != 1 || !isSafeRef(refParams.single()))) return null
-                // Parse only the explicit ref segment from GitHub tree/blob/commit URLs. A slash in
-                // a branch name must be percent-encoded here (or supplied as ?ref=...), since an
-                // unescaped slash is indistinguishable from a repository subpath.
-                val rawParts = uri.rawPath.orEmpty().trim('/').split('/').filter { it.isNotBlank() }
-                val refKind = rawParts.getOrNull(2)
-                val isRefPath = refKind?.let { kind ->
-                    kind.equals("tree", ignoreCase = true) ||
-                        kind.equals("blob", ignoreCase = true) ||
-                        kind.equals("commit", ignoreCase = true)
-                } == true
-                val rawPathRef = rawParts.getOrNull(3).takeIf { rawParts.size >= 4 && isRefPath }
-                val pathRef = rawPathRef?.let(::decodePathSegment)
-                val ref = refParams.singleOrNull() ?: pathRef
-                if (ref != null && !isSafeRef(ref)) return null
-                return Repository(owner, name, ref)
-            }
-
-            private val OWNER_OR_REPO = Regex("^[A-Za-z0-9_.-]{1,100}$")
-            private val SAFE_REF_CHARS = Regex("^[A-Za-z0-9._/-]{1,200}$")
-
-            private fun isRepositoryComponent(value: String): Boolean =
-                OWNER_OR_REPO.matches(value) && value != "." && value != ".."
-
-            private fun isSafeRef(value: String): Boolean =
-                SAFE_REF_CHARS.matches(value) && !value.startsWith('/') && !value.endsWith('/') && !value.endsWith('.') &&
-                    !value.contains("..") && !value.contains("//") &&
-                    value.split('/').none { it.isBlank() || it == "." || it == ".." || it.endsWith(".lock") }
-
-            private fun decodeQueryComponent(value: String): String? =
-                runCatching { URLDecoder.decode(value, Charsets.UTF_8.name()) }.getOrNull()
-
-            private fun decodePathSegment(value: String): String? =
-                runCatching { URLDecoder.decode(value.replace("+", "%2B"), Charsets.UTF_8.name()) }.getOrNull()
+            fun fromUserText(text: String): Repository? = parseGitHubRepository(text)
         }
     }
 
@@ -100,18 +45,8 @@ class GitHubRepositoryClient {
         val encodedBranch = encodePathSegment(branch)
         val treeJson = getJson("https://api.github.com/repos/${repository.owner}/${repository.name}/git/trees/$encodedBranch?recursive=1")
         val tree = requireGitHubTreeArray(treeJson)
-        val pathPrefix = rawPathPrefix?.trim()?.trim('/')?.takeIf { it.isNotBlank() }
-        if (pathPrefix != null && (pathPrefix.length > 500 || pathPrefix.split('/').any { it == ".." || it.isBlank() })) {
-            throw IOException("Invalid repository folder path")
-        }
-        val paths = (0 until tree.length()).mapNotNull { index ->
-            val item = tree.optJSONObject(index) ?: return@mapNotNull null
-            if (item.optString("type") != "blob") return@mapNotNull null
-            val path = item.optString("path").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            if (pathPrefix != null && path != pathPrefix && !path.startsWith("$pathPrefix/")) return@mapNotNull null
-            val size = item.optLong("size", -1L)
-            "$path${if (size >= 0) "  (${size} bytes)" else ""}"
-        }
+        val pathPrefix = normalizeGitHubFolderPath(rawPathPrefix)
+        val paths = gitHubTreePaths(tree, pathPrefix)
         val cap = 200
         return buildString {
             appendLine("Public repository: ${repository.key}")
@@ -128,37 +63,14 @@ class GitHubRepositoryClient {
     }
 
     suspend fun readFile(repository: Repository, rawPath: String): String {
-        val path = rawPath.trim().removePrefix("/")
-        if (path.isBlank() || path.length > 500 || path.split('/').any { it == ".." || it.isBlank() }) {
-            throw IOException("Invalid repository path")
-        }
-        val sensitiveNames = setOf(
-            ".git-credentials", ".netrc", ".npmrc", ".pypirc", ".ssh", "id_rsa", "id_ed25519", "id_ecdsa",
-            "authorized_keys", "credentials.json", "secrets.json"
-        )
-        val containsSensitivePath = path.split('/').any { segment ->
-            val name = segment.lowercase()
-            name.startsWith(".env") || name.contains("secret") || name.contains("credential") || name in sensitiveNames ||
-                name.endsWith(".pem") || name.endsWith(".key") || name.endsWith(".p12") || name.endsWith(".pfx") ||
-                name.endsWith(".jks") || name.endsWith(".keystore")
-        }
-        if (containsSensitivePath) throw IOException("Sensitive files are not available through the repository reader")
+        val path = normalizeGitHubFilePath(rawPath)
+        requireGitHubFilePathAllowed(path)
 
         val branch = resolveReference(repository)
         val encodedPath = path.split('/').joinToString("/") { encodePathSegment(it) }
         val encodedRef = URLEncoder.encode(branch, Charsets.UTF_8.name()).replace("+", "%20")
         val content = getJson("https://api.github.com/repos/${repository.owner}/${repository.name}/contents/$encodedPath?ref=$encodedRef")
-        val size = content.optLong("size", -1L)
-        if (size > MAX_FILE_BYTES) throw IOException("File is larger than ${MAX_FILE_BYTES / 1024} KB")
-        if (content.optString("type") != "file") throw IOException("The requested path is not a file")
-        if (content.optString("encoding") != "base64") throw IOException("GitHub did not return text content for this file")
-        val encoded = content.optString("content").replace("\n", "").replace("\r", "")
-        val bytes = try { Base64.getDecoder().decode(encoded) } catch (e: Exception) { throw IOException("Could not decode file contents", e) }
-        if (bytes.size.toLong() > MAX_FILE_BYTES) throw IOException("File is larger than ${MAX_FILE_BYTES / 1024} KB")
-        val text = bytes.toString(Charsets.UTF_8)
-        if (text.any { it.code < 0x20 && it != '\n' && it != '\r' && it != '\t' }) {
-            throw IOException("Binary files cannot be read as source text")
-        }
+        val text = decodeGitHubFileContent(content)
         return buildString {
             appendLine("Repository: ${repository.key} (branch $branch)")
             appendLine("File: $path")
@@ -239,7 +151,6 @@ class GitHubRepositoryClient {
         URLEncoder.encode(segment, Charsets.UTF_8.name()).replace("+", "%20")
 
     private companion object {
-        const val MAX_FILE_BYTES = 48 * 1024L
         const val MAX_FILE_CHARS = 8_000
         const val MAX_TREE_CHARS = 4_000
         const val MAX_RESPONSE_BYTES = 4 * 1024 * 1024
