@@ -65,20 +65,30 @@ private class DocxTextExtractor(private val parserFactory: () -> XmlPullParser) 
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
             if (builder.isFull()) break
-            val tag = when (event) {
-                XmlPullParser.START_TAG, XmlPullParser.END_TAG -> parser.name.substringAfter(':')
-                else -> ""
-            }
-            when (event) {
-                XmlPullParser.START_TAG -> {
-                    val text = if (tag == "t") parser.nextText() else ""
-                    builder.startTag(tag, text)
-                }
-                XmlPullParser.END_TAG -> builder.endTag(tag)
-            }
-            event = parser.next()
+            event = parseNextEvent(parser, event, builder)
         }
         return builder.finish(event)
+    }
+
+    private fun parseNextEvent(parser: XmlPullParser, event: Int, builder: DocxTextBuilder): Int {
+        val tag = tagFor(parser, event)
+        when (event) {
+            XmlPullParser.START_TAG -> parseStartTag(parser, tag, builder)
+            XmlPullParser.END_TAG -> builder.endTag(tag)
+        }
+        return parser.next()
+    }
+
+    private fun tagFor(parser: XmlPullParser, event: Int): String {
+        return when (event) {
+            XmlPullParser.START_TAG, XmlPullParser.END_TAG -> parser.name.substringAfter(':')
+            else -> ""
+        }
+    }
+
+    private fun parseStartTag(parser: XmlPullParser, tag: String, builder: DocxTextBuilder) {
+        val text = if (tag == "t") parser.nextText() else ""
+        builder.startTag(tag, text)
     }
 }
 
