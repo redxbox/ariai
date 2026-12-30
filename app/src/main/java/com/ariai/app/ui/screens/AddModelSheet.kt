@@ -138,7 +138,7 @@ private fun AddModelSheetLayout(state: AddModelSheetContentState) {
                 .navigationBarsPadding()
         ) {
             AddModelSheetHeader(state.draft, state.onAdd)
-            AddModelSheetBody(state)
+            AddModelSheetBody(state, Modifier.weight(1f))
         }
     }
 }
@@ -167,12 +167,12 @@ private fun AddModelSheetHeader(draft: NewModelDraft, onAdd: (AIModel) -> Unit) 
 }
 
 @Composable
-private fun AddModelSheetBody(state: AddModelSheetContentState) {
+private fun AddModelSheetBody(state: AddModelSheetContentState, modifier: Modifier) {
     // Scrollable body: the add action stays reachable in the sheet header.
     val addModelScrollState = rememberScrollState()
     ClearFocusOnScroll(addModelScrollState)
     Column(
-        modifier = Modifier.weight(1f).fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
             .verticalScroll(addModelScrollState)
             .padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
