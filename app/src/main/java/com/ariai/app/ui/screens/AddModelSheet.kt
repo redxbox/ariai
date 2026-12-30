@@ -53,26 +53,19 @@ private data class AddModelFormActions(
     val onCustomBodyChange: (String) -> Unit
 )
 
-/** Model form with the reference's three tabs: Built-in Tools, Advanced, Basic. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun AddModelSheet(
-    providerId: String,
-    providerType: ProviderType,
-    onAdd: (AIModel) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var tab by remember { mutableStateOf(0) }
-    var modelId by remember { mutableStateOf("") }
-    var displayName by remember { mutableStateOf("") }
-    var isImage by remember { mutableStateOf(false) }
-    var vision by remember { mutableStateOf(false) }
-    var tools by remember { mutableStateOf(true) }
-    var search by remember { mutableStateOf(false) }
-    var urlContext by remember { mutableStateOf(false) }
-    var headers by remember { mutableStateOf(listOf<Pair<String, String>>()) }
-    var customBody by remember { mutableStateOf("") }
-    val draft = NewModelDraft(
+private class AddModelFormState {
+    var tab by mutableStateOf(0)
+    private var modelId by mutableStateOf("")
+    private var displayName by mutableStateOf("")
+    private var isImage by mutableStateOf(false)
+    private var vision by mutableStateOf(false)
+    private var tools by mutableStateOf(true)
+    private var search by mutableStateOf(false)
+    private var urlContext by mutableStateOf(false)
+    private var headers by mutableStateOf(listOf<Pair<String, String>>())
+    private var customBody by mutableStateOf("")
+
+    fun toDraft(providerId: String, providerType: ProviderType) = NewModelDraft(
         providerId = providerId,
         providerType = providerType,
         modelId = modelId,
@@ -85,21 +78,57 @@ internal fun AddModelSheet(
         headers = headers,
         customBody = customBody
     )
-    val actions = AddModelFormActions(
-        onModelIdChange = { modelId = it },
-        onDisplayNameChange = { displayName = it },
-        onImageChange = { isImage = it },
-        onVisionChange = { vision = it },
-        onToolsChange = { tools = it },
-        onSearchChange = { search = it },
-        onUrlContextChange = { urlContext = it },
-        onHeadersChange = { headers = it },
-        onCustomBodyChange = { customBody = it }
-    )
 
+    val actions: AddModelFormActions
+        get() = AddModelFormActions(
+            onModelIdChange = { modelId = it },
+            onDisplayNameChange = { displayName = it },
+            onImageChange = { isImage = it },
+            onVisionChange = { vision = it },
+            onToolsChange = { tools = it },
+            onSearchChange = { search = it },
+            onUrlContextChange = { urlContext = it },
+            onHeadersChange = { headers = it },
+            onCustomBodyChange = { customBody = it }
+        )
+}
+
+private data class AddModelSheetContentState(
+    val draft: NewModelDraft,
+    val tab: Int,
+    val actions: AddModelFormActions,
+    val onTabChange: (Int) -> Unit,
+    val onAdd: (AIModel) -> Unit,
+    val onDismiss: () -> Unit
+)
+
+/** Model form with the reference's three tabs: Built-in Tools, Advanced, Basic. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AddModelSheet(
+    providerId: String,
+    providerType: ProviderType,
+    onAdd: (AIModel) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val form = remember { AddModelFormState() }
+    AddModelSheetLayout(
+        AddModelSheetContentState(
+            draft = form.toDraft(providerId, providerType),
+            tab = form.tab,
+            actions = form.actions,
+            onTabChange = { form.tab = it },
+            onAdd = onAdd,
+            onDismiss = onDismiss
+        )
+    )
+}
+
+@Composable
+private fun AddModelSheetLayout(state: AddModelSheetContentState) {
     val sheetShape = paperSheetShape(28.dp)
     PaperBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = state.onDismiss,
         shape = sheetShape,
     ) {
         Column(
@@ -108,48 +137,58 @@ internal fun AddModelSheet(
                 .fillMaxHeight(0.92f)
                 .navigationBarsPadding()
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    tx("Add model"),
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 18.sp,
-                    color = AriInk,
-                    modifier = Modifier.weight(1f)
-                )
-                Button(
-                    onClick = { onAdd(draft.toModel()) },
-                    enabled = draft.canSubmit,
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AriAccent, contentColor = AriOnAccent),
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) { Text(tx("Add"), fontWeight = FontWeight.SemiBold) }
-            }
-            // Scrollable body: the add action stays reachable in the sheet header.
-            val addModelScrollState = rememberScrollState()
-            ClearFocusOnScroll(addModelScrollState)
-            Column(
-                modifier = Modifier.weight(1f).fillMaxWidth()
-                    .verticalScroll(addModelScrollState)
-                    .padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                SegmentedTabs(
-                    labels = listOf(tx("Basic"), tx("Advanced"), tx("Built-in Tools")),
-                    selected = tab,
-                    onSelect = { tab = it }
-                )
-
-                when (tab) {
-                    2 -> AddModelToolsTab(draft, actions)
-                    1 -> AddModelAdvancedTab(draft, actions)
-                    else -> AddModelBasicTab(draft, actions)
-                }
-                Spacer(Modifier.height(4.dp))
-            }
+            AddModelSheetHeader(state.draft, state.onAdd)
+            AddModelSheetBody(state)
         }
+    }
+}
+
+@Composable
+private fun AddModelSheetHeader(draft: NewModelDraft, onAdd: (AIModel) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            tx("Add model"),
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 18.sp,
+            color = AriInk,
+            modifier = Modifier.weight(1f)
+        )
+        Button(
+            onClick = { onAdd(draft.toModel()) },
+            enabled = draft.canSubmit,
+            shape = RoundedCornerShape(18.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = AriAccent, contentColor = AriOnAccent),
+            modifier = Modifier.heightIn(min = 48.dp)
+        ) { Text(tx("Add"), fontWeight = FontWeight.SemiBold) }
+    }
+}
+
+@Composable
+private fun AddModelSheetBody(state: AddModelSheetContentState) {
+    // Scrollable body: the add action stays reachable in the sheet header.
+    val addModelScrollState = rememberScrollState()
+    ClearFocusOnScroll(addModelScrollState)
+    Column(
+        modifier = Modifier.weight(1f).fillMaxWidth()
+            .verticalScroll(addModelScrollState)
+            .padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        SegmentedTabs(
+            labels = listOf(tx("Basic"), tx("Advanced"), tx("Built-in Tools")),
+            selected = state.tab,
+            onSelect = state.onTabChange
+        )
+
+        when (state.tab) {
+            2 -> AddModelToolsTab(state.draft, state.actions)
+            1 -> AddModelAdvancedTab(state.draft, state.actions)
+            else -> AddModelBasicTab(state.draft, state.actions)
+        }
+        Spacer(Modifier.height(4.dp))
     }
 }
 

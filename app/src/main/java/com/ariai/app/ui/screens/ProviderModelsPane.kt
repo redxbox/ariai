@@ -242,23 +242,30 @@ private fun ModelRow(
     }
 }
 
+private data class ProviderModelTagSpec(
+    val label: String,
+    val background: Color,
+    val foreground: Color,
+    val visible: Boolean
+)
+
 @Composable
 private fun ProviderModelTags(model: AIModel) {
-    val tags = buildList {
-        if (model.supportsVision) add(Triple(tx("Vision"), AriAccentSoft, AriAccent))
-        if (model.supportsAudioInput) add(Triple(tx("Audio input"), AriAccentSoft, AriAccent))
-        if (model.supportsVideoInput) add(Triple(tx("Video input"), AriAccentSoft, AriAccent))
-        if (model.supportsFunctionCalling) add(Triple(tx("Tools"), AriAccentSoft, AriAccent))
-        if (model.supportsImageGen) add(Triple(tx("Image"), AriTagAmberBg, AriTagAmberFg))
-        if (model.supportsReasoning) add(Triple(tx("Reasoning"), AriAccentSoft, AriAccent))
-        if (model.supportsVideoGen) add(Triple(tx("Video output"), AriTagAmberBg, AriTagAmberFg))
-        if (model.supportsAudioGen) add(Triple(tx("Audio output"), AriTagAmberBg, AriTagAmberFg))
-        if ("google_search" in model.builtInTools) add(Triple(tx("Search"), AriTagAmberBg, AriTagAmberFg))
-        if ("url_context" in model.builtInTools) add(Triple("URL", AriTagAmberBg, AriTagAmberFg))
-    }
+    val tags = listOf(
+        ProviderModelTagSpec(tx("Vision"), AriAccentSoft, AriAccent, model.supportsVision),
+        ProviderModelTagSpec(tx("Audio input"), AriAccentSoft, AriAccent, model.supportsAudioInput),
+        ProviderModelTagSpec(tx("Video input"), AriAccentSoft, AriAccent, model.supportsVideoInput),
+        ProviderModelTagSpec(tx("Tools"), AriAccentSoft, AriAccent, model.supportsFunctionCalling),
+        ProviderModelTagSpec(tx("Image"), AriTagAmberBg, AriTagAmberFg, model.supportsImageGen),
+        ProviderModelTagSpec(tx("Reasoning"), AriAccentSoft, AriAccent, model.supportsReasoning),
+        ProviderModelTagSpec(tx("Video output"), AriTagAmberBg, AriTagAmberFg, model.supportsVideoGen),
+        ProviderModelTagSpec(tx("Audio output"), AriTagAmberBg, AriTagAmberFg, model.supportsAudioGen),
+        ProviderModelTagSpec(tx("Search"), AriTagAmberBg, AriTagAmberFg, "google_search" in model.builtInTools),
+        ProviderModelTagSpec("URL", AriTagAmberBg, AriTagAmberFg, "url_context" in model.builtInTools)
+    ).filter { it.visible }
     if (tags.isNotEmpty()) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 4.dp)) {
-            tags.forEach { (label, bg, fg) -> ModelTag(label, bg, fg) }
+            tags.forEach { tag -> ModelTag(tag.label, tag.background, tag.foreground) }
         }
     }
 }

@@ -16,21 +16,14 @@ class ProviderEditorPolicyTest {
         providerId = "provider"
     )
 
-    private fun catalogAccess(
-        authType: ProviderAuthType = ProviderAuthType.API_KEY,
-        keyNeedsReentry: Boolean = false,
-        oauthState: String? = null,
-        oauthStateNeedsReentry: Boolean = false,
-        configNeedsReentry: Boolean = false,
-        replaceLockedConfigConfirmed: Boolean = false
-    ) = ProviderCatalogAccess(
+    private val validCatalogAccess = ProviderCatalogAccess(
         baseUrl = "https://example.test/v1",
-        authType = authType,
-        keyNeedsReentry = keyNeedsReentry,
-        oauthState = oauthState,
-        oauthStateNeedsReentry = oauthStateNeedsReentry,
-        configNeedsReentry = configNeedsReentry,
-        replaceLockedConfigConfirmed = replaceLockedConfigConfirmed
+        authType = ProviderAuthType.API_KEY,
+        keyNeedsReentry = false,
+        oauthState = null,
+        oauthStateNeedsReentry = false,
+        configNeedsReentry = false,
+        replaceLockedConfigConfirmed = false
     )
 
     @Test
@@ -72,11 +65,14 @@ class ProviderEditorPolicyTest {
 
     @Test
     fun catalogAccessRequiresUsableApiKeyOrConnectedOAuthState() {
-        assertTrue(catalogAccess().canFetchModels())
-        assertFalse(catalogAccess(keyNeedsReentry = true).canFetchModels())
-        assertFalse(catalogAccess(authType = ProviderAuthType.OAUTH2).canFetchModels())
-        assertTrue(catalogAccess(authType = ProviderAuthType.OAUTH2, oauthState = "saved").canFetchModels())
-        assertFalse(catalogAccess(
+        assertTrue(validCatalogAccess.canFetchModels())
+        assertFalse(validCatalogAccess.copy(keyNeedsReentry = true).canFetchModels())
+        assertFalse(validCatalogAccess.copy(authType = ProviderAuthType.OAUTH2).canFetchModels())
+        assertTrue(validCatalogAccess.copy(
+            authType = ProviderAuthType.OAUTH2,
+            oauthState = "saved"
+        ).canFetchModels())
+        assertFalse(validCatalogAccess.copy(
             authType = ProviderAuthType.OAUTH2,
             oauthState = "saved",
             oauthStateNeedsReentry = true
@@ -85,8 +81,8 @@ class ProviderEditorPolicyTest {
 
     @Test
     fun lockedCatalogConfigurationRequiresExplicitReplacement() {
-        assertFalse(catalogAccess(configNeedsReentry = true).canFetchModels())
-        assertTrue(catalogAccess(
+        assertFalse(validCatalogAccess.copy(configNeedsReentry = true).canFetchModels())
+        assertTrue(validCatalogAccess.copy(
             configNeedsReentry = true,
             replaceLockedConfigConfirmed = true
         ).canFetchModels())
