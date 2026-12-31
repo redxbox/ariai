@@ -917,23 +917,19 @@ class AIClient(
                             return
                         }
                         try {
-                            val json = JSONObject(data)
-                            if (json.optString("type") == "error" || json.has("error")) {
-                                val error = json.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
-                                    ?: "Provider returned an error"
-                                close(IOException(error))
-                                eventSource.cancel()
-                                return
-                            }
-                            when (json.optString("type")) {
-                                "response.output_text.delta" -> {
-                                    val delta = json.optString("delta")
-                                    if (delta.isNotEmpty() && trySend(delta).isFailure) eventSource.cancel()
+                            when (val event = parseResponsesStreamEvent(data)) {
+                                is ResponsesStreamResult.Error -> {
+                                    close(IOException(event.message))
+                                    eventSource.cancel()
                                 }
-                                "response.completed", "response.incomplete" -> {
+                                is ResponsesStreamResult.Text -> {
+                                    if (event.text.isNotEmpty() && trySend(event.text).isFailure) eventSource.cancel()
+                                }
+                                ResponsesStreamResult.Complete -> {
                                     close()
                                     eventSource.cancel()
                                 }
+                                ResponsesStreamResult.Ignore -> Unit
                             }
                         } catch (e: Exception) {
                             com.ariai.app.util.AppLog.warn(e, "Response API event parse")
