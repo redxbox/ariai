@@ -395,8 +395,7 @@ class AIClient(
                 .header("Accept", "text/event-stream, application/json")
                 .addProviderHeaders(provider, modelId)
                 .build()
-            val context = ToolChatStreamContext(provider.type, this, onUsage)
-            val listener = ToolChatStreamListener(context)
+            val listener = ToolChatStreamListener(provider.type, this, onUsage)
             val eventSource = EventSources.createFactory(client).newEventSource(request, listener)
             awaitClose { eventSource.cancel() }
         }
