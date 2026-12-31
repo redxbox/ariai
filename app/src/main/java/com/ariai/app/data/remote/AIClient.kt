@@ -420,6 +420,7 @@ class AIClient(
                 producer.close(error)
             }
 
+            val eventParser = ToolChatStreamParser(accumulator) { reportUsage() }
             val eventSource = EventSources.createFactory(client).newEventSource(
                 request,
                 object : EventSourceListener() {
@@ -442,25 +443,18 @@ class AIClient(
                         }
                         if (data.isBlank()) return
                         try {
-                            val json = JSONObject(data)
-                            if (type == "error" || json.optString("type") == "error" || json.has("error")) {
-                                val detail = json.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
-                                    ?: json.optString("message").takeIf { it.isNotBlank() }
-                                    ?: json.optString("error", "Provider returned an error")
-                                fail(IOException(detail.take(500)))
-                                eventSource.cancel()
-                                return
-                            }
-                            val text = accumulator.consume(json, type)
-                            reportUsage()
-                            if (text.isNotEmpty()) {
-                                val result = producer.trySend(AgentStepStreamEvent.TextDelta(text))
-                                if (result.isFailure) eventSource.cancel()
-                            }
-                            if (provider.type == ProviderType.ANTHROPIC &&
-                                (type == "message_stop" || json.optString("type") == "message_stop")) {
-                                complete()
-                                eventSource.cancel()
+                            when (val event = eventParser.parse(data, type)) {
+                                is ToolChatStreamResult.Error -> {
+                                    fail(IOException(event.message))
+                                    eventSource.cancel()
+                                }
+                                is ToolChatStreamResult.Event -> {
+                                    sendToolChatText(eventSource, producer, event.text)
+                                    if (isToolChatStreamCompletion(event.json, type, provider.type)) {
+                                        complete()
+                                        eventSource.cancel()
+                                    }
+                                }
                             }
                         } catch (error: Exception) {
                             if (error is IOException) {
@@ -497,6 +491,16 @@ class AIClient(
 
             awaitClose { eventSource.cancel() }
         }
+    }
+
+    private fun sendToolChatText(
+        eventSource: EventSource,
+        producer: ProducerScope<AgentStepStreamEvent>,
+        text: String
+    ) {
+        if (text.isEmpty()) return
+        val result = producer.trySend(AgentStepStreamEvent.TextDelta(text))
+        if (result.isFailure) eventSource.cancel()
     }
 
     internal fun isUnsupportedStreamingResponse(statusCode: Int, body: String): Boolean {
