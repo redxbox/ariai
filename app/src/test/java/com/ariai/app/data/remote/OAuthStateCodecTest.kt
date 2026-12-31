@@ -16,6 +16,20 @@ class OAuthStateCodecTest {
     )
 
     @Test
+    fun ownerDerivesTheSameResourceBindingAndLockKey() {
+        val provider = OAuthOwner(OAuthOwnerType.PROVIDER, "provider-1", "  https://api.example.test/v1  ")
+        val server = OAuthOwner(OAuthOwnerType.MCP_SERVER, "server-1", "https://mcp.example.test/mcp")
+
+        assertEquals("provider:provider-1", provider.lockKey())
+        assertEquals("mcp:server-1", server.lockKey())
+        assertEquals(binding, provider.binding())
+        assertEquals(
+            oauthStateBinding(OAuthOwnerType.MCP_SERVER, "server-1", "https://mcp.example.test/mcp"),
+            server.binding()
+        )
+    }
+
+    @Test
     fun wrapsAndUnwrapsTokenStateForMatchingOAuthSettings() {
         val authState = "{\"accessToken\":\"test-access-token\",\"refreshToken\":\"test-refresh-token\"}"
         val encoded = OAuthStateCodec.encode(config, binding, authState)
@@ -38,6 +52,7 @@ class OAuthStateCodecTest {
             createdAtMillis = System.currentTimeMillis()
         )
         assertEquals(pending, PendingOAuthAuthorization.fromJson(pending.toJson(), pending.transactionId))
+        assertEquals(OAuthOwner(OAuthOwnerType.PROVIDER, "provider-1", "https://api.example.test/v1"), pending.owner)
         assertNull(PendingOAuthAuthorization.fromJson(pending.toJson(), "another-transaction"))
     }
 
