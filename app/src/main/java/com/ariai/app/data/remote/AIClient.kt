@@ -374,6 +374,10 @@ class AIClient(
         }
 
         return callbackFlow {
+            val producer = this
+            val accumulator = AgentStepStreamAccumulator(provider.type)
+            val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+            val lastReportedUsage = AtomicReference<TokenUsage?>(null)
             val preparedMessages = prepareMessagesForModel(provider, modelId, messages)
             val request = Request.Builder()
                 .url(buildChatUrl(provider, modelId))
@@ -395,14 +399,116 @@ class AIClient(
                 .header("Accept", "text/event-stream, application/json")
                 .addProviderHeaders(provider, modelId)
                 .build()
-            val listener = ToolChatStreamListener(provider.type, this, onUsage)
-            val eventSource = EventSources.createFactory(client).newEventSource(request, listener)
+
+            fun reportUsage() {
+                val usage = accumulator.usage ?: return
+                if (lastReportedUsage.getAndSet(usage) != usage) {
+                    runCatching { onUsage(usage) }
+                        .onFailure { com.ariai.app.util.AppLog.warn(it, "report streamed tool usage") }
+                }
+            }
+
+            fun complete() {
+                if (!finished.compareAndSet(false, true)) return
+                reportUsage()
+                producer.trySend(AgentStepStreamEvent.Completed(accumulator.finish()))
+                producer.close()
+            }
+
+            fun fail(error: IOException) {
+                if (!finished.compareAndSet(false, true)) return
+                producer.close(error)
+            }
+
+            val eventParser = ToolChatStreamParser(accumulator) { reportUsage() }
+            val eventSource = EventSources.createFactory(client).newEventSource(
+                request,
+                object : EventSourceListener() {
+                    override fun onOpen(eventSource: EventSource, response: Response) {
+                        if (response.isSuccessful) return
+                        val body = runCatching {
+                            response.body?.readUtf8AtMost(HttpBodyLimits.ERROR_BYTES).orEmpty()
+                        }.getOrDefault("")
+                        val message = "API Error ${response.code}: ${body.ifBlank { response.message }.take(500)}"
+                        val unsupported = isUnsupportedStreamingResponse(response.code, body)
+                        if (unsupported) fail(StreamingNotSupportedException(message)) else fail(IOException(message))
+                        eventSource.cancel()
+                    }
+
+                    override fun onEvent(eventSource: EventSource, id: String?, type: String?, data: String) {
+                        if (data.trim() == "[DONE]") {
+                            complete()
+                            eventSource.cancel()
+                            return
+                        }
+                        if (data.isBlank()) return
+                        try {
+                            when (val event = eventParser.parse(data, type)) {
+                                is ToolChatStreamResult.Error -> {
+                                    fail(IOException(event.message))
+                                    eventSource.cancel()
+                                }
+                                is ToolChatStreamResult.Event -> {
+                                    sendToolChatText(eventSource, producer, event.text)
+                                    if (isToolChatStreamCompletion(event.json, type, provider.type)) {
+                                        complete()
+                                        eventSource.cancel()
+                                    }
+                                }
+                            }
+                        } catch (error: Exception) {
+                            if (error is IOException) {
+                                fail(error)
+                                eventSource.cancel()
+                            } else {
+                                com.ariai.app.util.AppLog.warn(error, "tool SSE event parse")
+                            }
+                        }
+                    }
+
+                    override fun onClosed(eventSource: EventSource) {
+                        complete()
+                    }
+
+                    override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
+                        val responseBody = runCatching {
+                            response?.body?.readUtf8AtMost(HttpBodyLimits.ERROR_BYTES).orEmpty()
+                        }.getOrDefault("")
+                        val error = if (response != null && !response.isSuccessful) {
+                            val message = "API Error ${response.code}: ${responseBody.ifBlank { response.message }.take(500)}"
+                            if (isUnsupportedStreamingResponse(response.code, responseBody)) {
+                                StreamingNotSupportedException(message, t)
+                            } else IOException(message, t)
+                        } else {
+                            IOException(responseBody.takeIf { it.isNotBlank() } ?: t?.message ?: "Streaming request failed", t)
+                        }
+                        response?.close()
+                        if (!finished.compareAndSet(false, true)) return
+                        producer.close(error)
+                    }
+                }
+            )
+
             awaitClose { eventSource.cancel() }
         }
     }
 
-    internal fun isUnsupportedStreamingResponse(statusCode: Int, body: String): Boolean =
-        isUnsupportedToolChatStreamResponse(statusCode, body)
+    private fun sendToolChatText(
+        eventSource: EventSource,
+        producer: ProducerScope<AgentStepStreamEvent>,
+        text: String
+    ) {
+        if (text.isEmpty()) return
+        val result = producer.trySend(AgentStepStreamEvent.TextDelta(text))
+        if (result.isFailure) eventSource.cancel()
+    }
+
+    internal fun isUnsupportedStreamingResponse(statusCode: Int, body: String): Boolean {
+        if (statusCode in setOf(404, 405, 406, 415, 501)) return true
+        if (statusCode != 400) return false
+        val detail = body.lowercase()
+        return "stream" in detail || "sse" in detail || "event-stream" in detail
+    }
 
     suspend fun generateImage(
         provider: Provider,
