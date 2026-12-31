@@ -10,32 +10,24 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.util.Base64
-import android.util.Xml
 import com.googlecode.tesseract.android.TessBaseAPI
 import com.ariai.app.data.models.Attachment
 import com.ariai.app.data.models.AttachmentType
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.InputStream
-import java.util.zip.ZipInputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.xmlpull.v1.XmlPullParser
 
 private const val MAX_IMAGE_EDGE = 1024
-internal const val MAX_TEXT_CHARS = 60_000
 private const val MAX_PDF_BYTES = 20L * 1024 * 1024
-private const val MAX_DOCX_XML_BYTES = 5 * 1024 * 1024
-private const val MAX_DOCX_EXPANDED_BYTES = 40L * 1024 * 1024
 // Pages are read in order until the character budget is used; this cap only bounds the work on huge files.
 internal const val MAX_PDF_EXTRACT_PAGES = 200
 internal fun pdfPageCountToExtract(pageCount: Int, maximumPages: Int = MAX_PDF_EXTRACT_PAGES): Int =
     pageCount.coerceAtLeast(0).coerceAtMost(maximumPages.coerceAtLeast(0))
 private const val MAX_OCR_PAGES = 20
 private const val MAX_OCR_PAGE_EDGE = 1800
-private const val TRUNCATION_NOTICE = "\n[Extracted text truncated to fit the response context.]"
 private const val OCR_UNAVAILABLE_NOTICE = "\n[Offline OCR could not process some scanned pages.]"
 private val OCR_MODEL_SIZES = mapOf("eng.traineddata" to 4_113_088L, "fas.traineddata" to 431_500L)
 private val OCR_DATA_LOCK = Any()
@@ -264,98 +256,6 @@ private fun installOcrModels(context: Context): File = synchronized(OCR_DATA_LOC
         }
     }
     root
-}
-
-internal fun extractDocxText(
-    input: InputStream,
-    parserFactory: () -> XmlPullParser = { Xml.newPullParser() }
-): String {
-    val xml = input.use { source ->
-        ZipInputStream(source.buffered()).use { zip ->
-            var expandedBytes = 0L
-            var documentXml: ByteArray? = null
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                if (entry.isDirectory) continue
-                if (entry.name == "word/document.xml") {
-                    documentXml = readZipEntryBounded(zip, MAX_DOCX_XML_BYTES, "The DOCX document XML is too large.")
-                    break
-                }
-                val buffer = ByteArray(8192)
-                while (true) {
-                    val count = zip.read(buffer)
-                    if (count < 0) break
-                    expandedBytes += count
-                    if (expandedBytes > MAX_DOCX_EXPANDED_BYTES) {
-                        throw AttachmentReadException("The DOCX document expands beyond the supported size.")
-                    }
-                }
-                zip.closeEntry()
-            }
-            documentXml ?: throw AttachmentReadException("This DOCX file has no document.xml content.")
-        }
-    }
-
-    val parser = parserFactory()
-    parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
-    runCatching { parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false) }
-    parser.setInput(xml.inputStream(), "UTF-8")
-    val text = StringBuilder()
-    val maxChars = MAX_TEXT_CHARS - TRUNCATION_NOTICE.length
-    var truncated = false
-    fun appendLimited(value: String) {
-        val remaining = (maxChars - text.length).coerceAtLeast(0)
-        val accepted = minOf(value.length, remaining)
-        if (accepted > 0) text.append(value, 0, accepted)
-        if (accepted < value.length) truncated = true
-    }
-    val rowHasCells = mutableListOf<Boolean>()
-    var tableDepth = 0
-    var event = parser.eventType
-    while (event != XmlPullParser.END_DOCUMENT && text.length < maxChars) {
-        val tag = if (event == XmlPullParser.START_TAG || event == XmlPullParser.END_TAG) {
-            parser.name.substringAfter(':')
-        } else {
-            ""
-        }
-        if (event == XmlPullParser.START_TAG) {
-            when (tag) {
-                "tbl" -> {
-                    if (tableDepth == 0 && text.isNotEmpty() && text.last() != '\n') appendLimited("\n")
-                    tableDepth++
-                }
-                "tr" -> if (tableDepth > 0) {
-                    if (text.isNotEmpty() && text.last() != '\n') appendLimited("\n")
-                    rowHasCells += false
-                }
-                "tc" -> if (tableDepth > 0 && rowHasCells.isNotEmpty()) {
-                    val rowIndex = rowHasCells.lastIndex
-                    if (rowHasCells[rowIndex]) appendLimited("\t")
-                    rowHasCells[rowIndex] = true
-                }
-                "p" -> if (text.isNotEmpty() && text.last() != '\n' && text.last() != '\t') appendLimited("\n")
-                "t" -> appendLimited(parser.nextText())
-                "tab" -> appendLimited("\t")
-                "br", "cr" -> appendLimited("\n")
-            }
-        } else if (event == XmlPullParser.END_TAG) {
-            when (tag) {
-                "tr" -> if (tableDepth > 0) {
-                    if (rowHasCells.isNotEmpty()) rowHasCells.removeAt(rowHasCells.lastIndex)
-                    if (text.isNotEmpty() && text.last() != '\n') appendLimited("\n")
-                }
-                "tbl" -> {
-                    tableDepth = (tableDepth - 1).coerceAtLeast(0)
-                    if (tableDepth == 0 && text.isNotEmpty() && text.last() != '\n') appendLimited("\n")
-                }
-            }
-        }
-        event = parser.next()
-    }
-    truncated = truncated || event != XmlPullParser.END_DOCUMENT
-    val extracted = text.toString().trim()
-    if (extracted.isBlank()) throw AttachmentReadException("No text was found in this DOCX document.")
-    return if (truncated) extracted + TRUNCATION_NOTICE else extracted
 }
 
 /** Wraps a bitmap from the camera preview as an image attachment. */

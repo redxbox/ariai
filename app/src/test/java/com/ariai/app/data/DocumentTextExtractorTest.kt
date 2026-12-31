@@ -1,9 +1,13 @@
 package com.ariai.app.data
 
+import com.ariai.app.util.AttachmentReadException
+import com.ariai.app.util.MAX_TEXT_CHARS
+import com.ariai.app.util.TRUNCATION_NOTICE
 import com.ariai.app.util.extractDocxText
 import com.ariai.app.util.pdfPageCountToExtract
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.kxml2.io.KXmlParser
@@ -48,21 +52,44 @@ class DocumentTextExtractorTest {
               </w:body>
             </w:document>
         """.trimIndent()
-        val archive = ByteArrayOutputStream().use { output ->
-            ZipOutputStream(output, StandardCharsets.UTF_8).use { zip ->
-                zip.putNextEntry(ZipEntry("[Content_Types].xml"))
-                zip.write("<Types/>".toByteArray(StandardCharsets.UTF_8))
-                zip.closeEntry()
-                zip.putNextEntry(ZipEntry("word/document.xml"))
-                zip.write(documentXml.toByteArray(StandardCharsets.UTF_8))
-                zip.closeEntry()
-            }
-            output.toByteArray()
-        }
+        val archive = docxArchive(documentXml)
 
         val extracted = extractDocxText(ByteArrayInputStream(archive)) { KXmlParser() }
 
         assertEquals("Hello & world\nSecond\tline\nFruit\tCount\nApple\t3", extracted)
+    }
+
+    @Test
+    fun preservesInlineBreaksAndEmptyParagraphTransitions() {
+        val extracted = extractDocumentBody(
+            "<w:p><w:r><w:t>A</w:t><w:br/><w:t>B</w:t><w:cr/><w:t>C</w:t></w:r></w:p>" +
+                "<w:p/><w:p><w:r><w:t>D</w:t></w:r></w:p>"
+        )
+
+        assertEquals("A\nB\nC\nD", extracted)
+    }
+
+    @Test
+    fun preservesDocxTruncationNoticeAndCharacterBudget() {
+        val extracted = extractDocumentBody(
+            "<w:p><w:r><w:t>${"x".repeat(MAX_TEXT_CHARS)}</w:t></w:r></w:p>"
+        )
+
+        val expectedText = "x".repeat(MAX_TEXT_CHARS - TRUNCATION_NOTICE.length)
+        assertEquals(expectedText + TRUNCATION_NOTICE, extracted)
+    }
+
+    @Test
+    fun rejectsArchiveWithoutDocumentXml() {
+        val archive = zipArchive(
+            listOf("[Content_Types].xml" to "<Types/>".toByteArray(StandardCharsets.UTF_8))
+        )
+
+        val error = assertThrows(AttachmentReadException::class.java) {
+            extractDocxText(ByteArrayInputStream(archive)) { KXmlParser() }
+        }
+
+        assertEquals("This DOCX file has no document.xml content.", error.message)
     }
 
     @Test
@@ -73,4 +100,31 @@ class DocumentTextExtractorTest {
         assertEquals(0, pdfPageCountToExtract(10, maximumPages = -4))
     }
 
+    private fun extractDocumentBody(body: String): String {
+        val documentXml = """<?xml version="1.0" encoding="UTF-8"?>
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:body>$body</w:body>
+            </w:document>
+        """.trimIndent()
+        return extractDocxText(ByteArrayInputStream(docxArchive(documentXml))) { KXmlParser() }
+    }
+
+    private fun docxArchive(documentXml: String): ByteArray = zipArchive(
+        listOf(
+            "[Content_Types].xml" to "<Types/>".toByteArray(StandardCharsets.UTF_8),
+            "word/document.xml" to documentXml.toByteArray(StandardCharsets.UTF_8)
+        )
+    )
+
+    private fun zipArchive(entries: List<Pair<String, ByteArray>>): ByteArray {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output, StandardCharsets.UTF_8).use { zip ->
+            for ((name, bytes) in entries) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+        }
+        return output.toByteArray()
+    }
 }
