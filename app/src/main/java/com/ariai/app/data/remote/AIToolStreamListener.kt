@@ -11,12 +11,17 @@ import okhttp3.Response
 import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
 
+internal data class ToolChatStreamContext(
+    val providerType: ProviderType,
+    val producer: ProducerScope<AgentStepStreamEvent>,
+    val onUsage: (TokenUsage) -> Unit
+)
+
 /** Owns the state and transport callbacks for one tool-enabled SSE request. */
-internal class ToolChatStreamListener(
-    private val providerType: ProviderType,
-    private val producer: ProducerScope<AgentStepStreamEvent>,
-    private val onUsage: (TokenUsage) -> Unit
-) : EventSourceListener() {
+internal class ToolChatStreamListener(context: ToolChatStreamContext) : EventSourceListener() {
+    private val providerType = context.providerType
+    private val producer = context.producer
+    private val onUsage = context.onUsage
     private val accumulator = AgentStepStreamAccumulator(providerType)
     private val finished = AtomicBoolean(false)
     private val lastReportedUsage = AtomicReference<TokenUsage?>(null)
