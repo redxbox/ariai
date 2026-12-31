@@ -1327,20 +1327,12 @@ class AIClient(
             else -> openAiRequestJson(provider = provider, messages = messages, modelId = modelId, systemPrompt = systemPrompt, temperature = temperature, topP = topP, searchContext = searchContext, isStream = isStream, effectiveReasoning = effectiveReasoning, mediaInput = mediaInput, nativeSearch = nativeSearch, functionTools = functionTools)
         }
         val modelBody = provider.models.find { it.id == modelId }?.customBody
-        val mergedRequest = requestJson.toMutableMap()
-        listOfNotNull(provider.customBody, modelBody).forEach { custom ->
-            try {
-                val customJson = appJson.parseToJsonElement(custom).jsonObject
-                customJson.forEach { (key, value) ->
-                    if (key != "model" && key != "messages" && key != "stream" && !(key == "tools" && functionTools.isNotEmpty())) {
-                        mergedRequest[key] = value
-                    }
-                }
-            } catch (error: Exception) {
-                com.ariai.app.util.AppLog.warn(error)
-            }
-        }
-        return providerRequestBody(JsonObject(mergedRequest), JsonObject.serializer())
+        val mergedRequest = mergeCustomRequestBodies(
+            requestJson = requestJson,
+            customBodies = listOfNotNull(provider.customBody, modelBody),
+            preserveTools = functionTools.isNotEmpty()
+        )
+        return providerRequestBody(mergedRequest, JsonObject.serializer())
     }
 
     internal fun parseGeminiResponse(json: JSONObject): String = parseGeminiResponseText(json)

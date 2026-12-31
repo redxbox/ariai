@@ -19,6 +19,7 @@ import com.ariai.app.data.serialization.VeoInstance
 import com.ariai.app.data.serialization.VeoPredictRequest
 import com.ariai.app.data.serialization.appJson
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.jsonObject
 import okio.Buffer
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -269,6 +270,30 @@ class AIClientProviderRequestSerializationTest {
         assertEquals("tool_result", result.getString("type"))
         assertEquals("call-3", result.getString("tool_use_id"))
         assertEquals("result", result.getString("content"))
+    }
+
+    @Test
+    fun customBodyMergePreservesProtectedKeysAndMalformedBodyIsolation() {
+        val base = appJson.parseToJsonElement(
+            """{"model":"base","messages":[{"role":"user"}],"stream":true,"tools":[{"name":"base"}],"temperature":0.7}"""
+        ).jsonObject
+        val customBodies = listOf(
+            "{not-json",
+            """{"model":"ignored","messages":[],"stream":false,"tools":[],"temperature":0.2,"extra":{"enabled":true}}""",
+            """{"top_p":0.25,"model":"also-ignored"}"""
+        )
+
+        val withCustomTools = mergeCustomRequestBodies(base, customBodies, preserveTools = false)
+        val withFunctionTools = mergeCustomRequestBodies(base, customBodies, preserveTools = true)
+
+        assertEquals(base.getValue("model"), withCustomTools.getValue("model"))
+        assertEquals(base.getValue("messages"), withCustomTools.getValue("messages"))
+        assertEquals(base.getValue("stream"), withCustomTools.getValue("stream"))
+        assertEquals("0.2", withCustomTools.getValue("temperature").toString())
+        assertEquals("0.25", withCustomTools.getValue("top_p").toString())
+        assertEquals("[]", withCustomTools.getValue("tools").toString())
+        assertEquals(base.getValue("tools"), withFunctionTools.getValue("tools"))
+        assertEquals(base.getValue("model"), withFunctionTools.getValue("model"))
     }
 
     @Test
