@@ -5,6 +5,10 @@ import com.ariai.app.data.models.McpServerItem
 import com.ariai.app.data.models.McpTransport
 import com.ariai.app.data.models.isValidMcpHeaderName
 import com.ariai.app.data.models.isValidMcpServerUrl
+import com.ariai.app.data.remote.McpProtocolCodec.MAX_JSON_RESPONSE_BYTES
+import com.ariai.app.data.remote.McpProtocolCodec.formatToolResult
+import com.ariai.app.data.remote.McpProtocolCodec.parseJsonResponse
+import com.ariai.app.data.remote.McpSseResponseCodec.readSseResponse
 import com.ariai.app.data.serialization.JsonRpcNotification
 import com.ariai.app.data.serialization.JsonRpcRequest
 import com.ariai.app.data.serialization.JsonRpcResponse
@@ -12,12 +16,10 @@ import com.ariai.app.data.serialization.McpToolCallParams
 import com.ariai.app.data.serialization.appJson
 import com.ariai.app.data.serialization.toAndroidJsonObject
 import com.ariai.app.data.serialization.toKotlinJsonObject
-import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.Serializable
@@ -37,12 +39,9 @@ import okhttp3.sse.EventSourceListener
 import okhttp3.sse.EventSources
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedInputStream
-import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.IOException
 import java.io.InterruptedIOException
-import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -87,10 +86,6 @@ data class MCPPrompt(
     val description: String = "",
     val arguments: List<MCPPromptArgument> = emptyList()
 )
-
-private fun JsonRpcResponse.idText(): String? {
-    return (id as? JsonPrimitive)?.takeIf { !it.isString }?.content
-}
 
 private fun redactMcpSecret(message: String?, secret: String?): String? {
     if (message == null) return null
@@ -681,7 +676,6 @@ class MCPClient(
         const val MCP_PROTOCOL_HEADER = "MCP-Protocol-Version"
         const val MAX_SESSION_ID_LENGTH = 512
         const val MAX_AUTH_VALUE_LENGTH = 4_096
-        const val MAX_JSON_RESPONSE_BYTES = 1024 * 1024
         const val MAX_NOTIFICATION_RESPONSE_BYTES = 32 * 1024
         const val MAX_TOOL_ARGUMENT_CHARS = 4_000
         const val MAX_TOOL_NAME_LENGTH = 128
@@ -705,12 +699,6 @@ class MCPClient(
         fun jsonRpcNotification(method: String, params: JsonObject): String =
             appJson.encodeToString(JsonRpcNotification.serializer(), JsonRpcNotification(method = method, params = params))
 
-        fun parseJsonResponse(raw: String): JsonRpcResponse {
-            return runCatching {
-                appJson.decodeFromString(JsonRpcResponse.serializer(), raw)
-            }.getOrElse { throw IOException("MCP server returned invalid JSON.", it) }
-        }
-
         fun resultFor(response: JsonRpcResponse, expectedId: String): JSONObject {
             if (response.jsonrpc != "2.0") throw IOException("MCP server returned an invalid JSON-RPC response.")
             if (response.idText() != expectedId) {
@@ -724,33 +712,6 @@ class MCPClient(
         }
 
         fun normalizeInputSchema(raw: String?): String = McpOutputSanitizer.normalizeInputSchema(raw)
-
-        fun formatToolResult(result: JSONObject): String {
-            if (result.optBoolean("isError")) return McpOutputSanitizer.safeToolErrorResult()
-            val text = StringBuilder()
-            val content = result.optJSONArray("content")
-            if (content != null) {
-                for (index in 0 until content.length()) {
-                    val item = content.optJSONObject(index) ?: continue
-                    when (item.optString("type")) {
-                        "text" -> {
-                            if (text.isNotEmpty()) text.append('\n')
-                            text.append(item.optString("text"))
-                        }
-                        "image", "audio", "resource" -> {
-                            if (text.isNotEmpty()) text.append('\n')
-                            text.append("[MCP returned ${item.optString("type")} content not rendered in chat]")
-                        }
-                        else -> Unit
-                    }
-                }
-            }
-            if (text.isBlank() && result.has("structuredContent")) {
-                text.append(result.opt("structuredContent")?.toString().orEmpty())
-            }
-            if (text.isBlank()) text.append("MCP tool completed without text content.")
-            return text.toString()
-        }
 
         fun rejectRedirect(code: Int) {
             if (code in 300..399) throw IOException("MCP server redirects are not followed for credential safety.")
@@ -766,39 +727,6 @@ class MCPClient(
                 if (!timeout.message.orEmpty().contains("timeout", ignoreCase = true)) throw timeout
                 throw IOException("MCP request timed out.", timeout)
             }
-        }
-
-        fun readSseResponse(input: java.io.InputStream, expectedId: String): String {
-            val source = BufferedInputStream(input)
-            val line = ByteArrayOutputStream()
-            val data = StringBuilder()
-            var total = 0
-            while (true) {
-                val byte = source.read()
-                if (byte < 0) break
-                total++
-                if (total > MAX_JSON_RESPONSE_BYTES) throw IOException("MCP response exceeds the 1 MB limit.")
-                if (byte == '\n'.code) {
-                    val currentLine = String(line.toByteArray(), StandardCharsets.UTF_8).removeSuffix("\r")
-                    line.reset()
-                    if (currentLine.isEmpty()) {
-                        if (data.isNotEmpty()) {
-                            val parsed = parseJsonResponse(data.toString())
-                            if (parsed.idText() == expectedId) {
-                                return appJson.encodeToString(JsonRpcResponse.serializer(), parsed)
-                            }
-                            data.clear()
-                        }
-                    } else if (currentLine.startsWith("data:")) {
-                        if (data.isNotEmpty()) data.append('\n')
-                        data.append(currentLine.removePrefix("data:").trimStart())
-                    }
-                } else {
-                    if (line.size() >= 64 * 1024) throw IOException("MCP SSE response line is too large.")
-                    line.write(byte)
-                }
-            }
-            throw IOException("MCP SSE stream ended before the JSON-RPC response arrived.")
         }
 
     }
