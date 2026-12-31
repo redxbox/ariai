@@ -19,7 +19,7 @@ class McpProtocolCodecTest {
             append("data:  \"id\":7,\"result\":{\"value\":\"ok\"}}\n\n")
         }
 
-        val encoded = McpProtocolCodec.readSseResponse(stream.byteInputStream(), "7")
+        val encoded = McpSseResponseCodec.readSseResponse(stream.byteInputStream(), "7")
         val response = JSONObject(encoded)
 
         assertEquals(7, response.getInt("id"))
@@ -31,7 +31,7 @@ class McpProtocolCodecTest {
         val stream = "data: " + "x".repeat(64 * 1024)
 
         val failure = runCatching {
-            McpProtocolCodec.readSseResponse(stream.byteInputStream(), "1")
+            McpSseResponseCodec.readSseResponse(stream.byteInputStream(), "1")
         }.exceptionOrNull()
 
         assertTrue(failure is IOException)

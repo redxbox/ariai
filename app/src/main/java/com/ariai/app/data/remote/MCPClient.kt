@@ -7,15 +7,16 @@ import com.ariai.app.data.models.isValidMcpHeaderName
 import com.ariai.app.data.models.isValidMcpServerUrl
 import com.ariai.app.data.remote.McpProtocolCodec.MAX_JSON_RESPONSE_BYTES
 import com.ariai.app.data.remote.McpProtocolCodec.formatToolResult
-import com.ariai.app.data.remote.McpProtocolCodec.jsonRpcNotification
-import com.ariai.app.data.remote.McpProtocolCodec.jsonRpcRequest
 import com.ariai.app.data.remote.McpProtocolCodec.parseJsonResponse
-import com.ariai.app.data.remote.McpProtocolCodec.readSseResponse
-import com.ariai.app.data.remote.McpProtocolCodec.resultFor
+import com.ariai.app.data.remote.McpSseResponseCodec.readSseResponse
+import com.ariai.app.data.serialization.JsonRpcNotification
+import com.ariai.app.data.serialization.JsonRpcRequest
 import com.ariai.app.data.serialization.JsonRpcResponse
 import com.ariai.app.data.serialization.McpToolCallParams
 import com.ariai.app.data.serialization.appJson
+import com.ariai.app.data.serialization.toAndroidJsonObject
 import com.ariai.app.data.serialization.toKotlinJsonObject
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -691,6 +692,24 @@ class MCPClient(
         const val DEFAULT_REQUEST_TIMEOUT_MS = 30_000L
         const val DEFAULT_CONNECT_TIMEOUT_MS = 10_000L
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        fun jsonRpcRequest(id: Long, method: String, params: JsonObject): String =
+            appJson.encodeToString(JsonRpcRequest.serializer(), JsonRpcRequest(id = id, method = method, params = params))
+
+        fun jsonRpcNotification(method: String, params: JsonObject): String =
+            appJson.encodeToString(JsonRpcNotification.serializer(), JsonRpcNotification(method = method, params = params))
+
+        fun resultFor(response: JsonRpcResponse, expectedId: String): JSONObject {
+            if (response.jsonrpc != "2.0") throw IOException("MCP server returned an invalid JSON-RPC response.")
+            if (response.idText() != expectedId) {
+                throw IOException("MCP server returned a mismatched JSON-RPC response ID.")
+            }
+            response.error?.let { error ->
+                throw IOException(McpOutputSanitizer.safeJsonRpcErrorMessage(error.code ?: -1))
+            }
+            return (response.result as? JsonObject)?.toAndroidJsonObject()
+                ?: throw IOException("MCP server omitted the JSON-RPC result.")
+        }
 
         fun normalizeInputSchema(raw: String?): String = McpOutputSanitizer.normalizeInputSchema(raw)
 
