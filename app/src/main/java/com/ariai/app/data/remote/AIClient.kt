@@ -426,12 +426,8 @@ class AIClient(
                 object : EventSourceListener() {
                     override fun onOpen(eventSource: EventSource, response: Response) {
                         if (response.isSuccessful) return
-                        val body = runCatching {
-                            response.body?.readUtf8AtMost(HttpBodyLimits.ERROR_BYTES).orEmpty()
-                        }.getOrDefault("")
-                        val message = "API Error ${response.code}: ${body.ifBlank { response.message }.take(500)}"
-                        val unsupported = isUnsupportedStreamingResponse(response.code, body)
-                        if (unsupported) fail(StreamingNotSupportedException(message)) else fail(IOException(message))
+                        val body = readToolChatStreamErrorBody(response)
+                        fail(toolChatStreamOpenError(response, body))
                         eventSource.cancel()
                     }
 
@@ -471,17 +467,8 @@ class AIClient(
                     }
 
                     override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
-                        val responseBody = runCatching {
-                            response?.body?.readUtf8AtMost(HttpBodyLimits.ERROR_BYTES).orEmpty()
-                        }.getOrDefault("")
-                        val error = if (response != null && !response.isSuccessful) {
-                            val message = "API Error ${response.code}: ${responseBody.ifBlank { response.message }.take(500)}"
-                            if (isUnsupportedStreamingResponse(response.code, responseBody)) {
-                                StreamingNotSupportedException(message, t)
-                            } else IOException(message, t)
-                        } else {
-                            IOException(responseBody.takeIf { it.isNotBlank() } ?: t?.message ?: "Streaming request failed", t)
-                        }
+                        val responseBody = readToolChatStreamErrorBody(response)
+                        val error = toolChatStreamFailure(t, response, responseBody)
                         response?.close()
                         if (!finished.compareAndSet(false, true)) return
                         producer.close(error)
@@ -503,12 +490,8 @@ class AIClient(
         if (result.isFailure) eventSource.cancel()
     }
 
-    internal fun isUnsupportedStreamingResponse(statusCode: Int, body: String): Boolean {
-        if (statusCode in setOf(404, 405, 406, 415, 501)) return true
-        if (statusCode != 400) return false
-        val detail = body.lowercase()
-        return "stream" in detail || "sse" in detail || "event-stream" in detail
-    }
+    internal fun isUnsupportedStreamingResponse(statusCode: Int, body: String): Boolean =
+        isUnsupportedToolChatStreamResponse(statusCode, body)
 
     suspend fun generateImage(
         provider: Provider,
