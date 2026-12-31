@@ -700,7 +700,74 @@ class AIClient(
         response.use { r ->
             if (!r.isSuccessful) throw IllegalStateException("HTTP ${r.code} from ${url.substringBefore('?')}")
             val json = JSONObject(r.body?.readUtf8AtMost(HttpBodyLimits.JSON_BYTES) ?: throw IllegalStateException("Empty response"))
-            val models = parseProviderCatalog(json, provider).toMutableList()
+            val models = mutableListOf<AIModel>()
+
+            if (provider.type == ProviderType.GEMINI) {
+                val arr = json.optJSONArray("models") ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    val m = arr.getJSONObject(i)
+                    val name = m.getString("name").removePrefix("models/")
+                    // Gemini TTS uses a different API from chat; it is not offered as a chat model.
+                    if (looksLikeAudioModel(name)) continue
+                    // Image models are the ones that offer the "predict" method (Imagen), not by name.
+                    val methods = m.optJSONArray("supportedGenerationMethods")
+                    val methodNames = (0 until (methods?.length() ?: 0)).mapNotNull { methods?.optString(it) }.toSet()
+                    // Method names come from the API: generateContent = chat/multimodal text, predict = Imagen,
+                    // predictLongRunning = Veo. Name heuristics are only a fallback when the API omits them.
+                    val imageGen = "predict" in methodNames
+                    val videoGen = "predictLongRunning" in methodNames || (methodNames.isEmpty() && looksLikeVideoModel(name))
+                    val chatModel = "generateContent" in methodNames && !looksLikeAudioModel(name)
+                    if (videoGen) {
+                        models.add(AIModel(name, name, provider.id, false, false, false, 0, supportsVideoGen = true, outputsText = false))
+                    } else if (chatModel || imageGen) {
+                        models.add(
+                            AIModel(
+                                id = name,
+                                displayName = name,
+                                providerId = provider.id,
+                                supportsVision = chatModel,
+                                supportsFunctionCalling = chatModel,
+                                supportsImageGen = imageGen,
+                                contextWindow = if (chatModel) 1000000 else 8192,
+                                outputsText = chatModel,
+                                supportsAudioInput = chatModel,
+                                supportsVideoInput = chatModel
+                            )
+                        )
+                    }
+                }
+            } else {
+                val arr = json.optJSONArray("data") ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    val m = arr.getJSONObject(i)
+                    val id = m.getString("id")
+                    val arch = m.optJSONObject("architecture")
+                    val inputs = modalityList(arch?.optJSONArray("input_modalities"))
+                    val outputs = modalityList(arch?.optJSONArray("output_modalities") ?: m.optJSONArray("output_modalities"))
+                    // Capabilities come from the model's own modality lists. Only when the endpoint
+                    // publishes no modality data (plain OpenAI-style /models) do name guesses apply.
+                    val hasMetadata = inputs.isNotEmpty() || outputs.isNotEmpty()
+                    val videoOut = "video" in outputs || (!hasMetadata && looksLikeVideoModel(id))
+                    val audioOut = ("audio" in outputs || (!hasMetadata && looksLikeAudioModel(id))) && "text" !in outputs
+                    val visionIn = if (inputs.isNotEmpty()) "image" in inputs else id.contains("vision") || id.contains("4o")
+                    models.add(
+                        AIModel(
+                            id = id,
+                            displayName = id,
+                            providerId = provider.id,
+                            supportsVision = visionIn,
+                            supportsFunctionCalling = true,
+                            supportsImageGen = "image" in outputs,
+                            contextWindow = 128000,
+                            supportsVideoGen = videoOut,
+                            supportsAudioGen = audioOut,
+                            outputsText = (outputs.isEmpty() || "text" in outputs) && !videoOut && !audioOut,
+                            supportsAudioInput = "audio" in inputs,
+                            supportsVideoInput = "video" in inputs
+                        )
+                    )
+                }
+            }
             // OpenRouter lists video models on their own endpoint, not in /models.
             if (base.contains("openrouter.ai")) {
                 models.addCatalog(catalogModels(provider, "$base/videos/models", listOf("video")))
