@@ -5,6 +5,7 @@ import com.ariai.app.data.serialization.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -160,28 +161,17 @@ class AIClient(
                             return
                         }
                         try {
-                            val json = JSONObject(data)
-                            if (json.optString("type") == "error" || json.has("error")) {
-                                val error = json.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
-                                    ?: json.optString("error", "Provider returned an error")
-                                producer.close(IOException(error))
-                                eventSource.cancel()
-                                return
-                            }
-                            reportUsage(json)
-                            if (hasUnexecutedToolCalls(json, provider.type)) {
-                                producer.close(IOException("The provider requested a tool call that AriAi cannot execute yet. Disable custom tools or use built-in search."))
-                                eventSource.cancel()
-                                return
-                            }
-                            val text = if (provider.type == ProviderType.GEMINI) {
-                                parseGeminiResponse(json)
-                            } else {
-                                parseOpenAIStreamChunk(json)
-                            }
-                            if (text.isNotEmpty()) {
-                                val result = producer.trySend(text)
-                                if (result.isFailure) eventSource.cancel()
+                            when (val event = parsePlainChatStreamEvent(data, provider.type, reportUsage)) {
+                                is PlainChatStreamResult.Error ->
+                                    closePlainChatStreamWithError(eventSource, producer, event.message)
+                                PlainChatStreamResult.ToolCall ->
+                                    closePlainChatStreamWithError(
+                                        eventSource,
+                                        producer,
+                                        "The provider requested a tool call that AriAi cannot execute yet. Disable custom tools or use built-in search."
+                                    )
+                                is PlainChatStreamResult.Text -> sendPlainChatText(eventSource, producer, event.text)
+                                PlainChatStreamResult.Ignore -> Unit
                             }
                         } catch (e: Exception) {
                             // Ignore non-JSON keep-alive events; real provider errors are handled above.
@@ -216,6 +206,25 @@ class AIClient(
                 reasoning, nativeSearch, allowUrlContext, reportUsage
             ))
         }
+    }
+
+    private fun closePlainChatStreamWithError(
+        eventSource: EventSource,
+        producer: ProducerScope<String>,
+        message: String
+    ) {
+        producer.close(IOException(message))
+        eventSource.cancel()
+    }
+
+    private fun sendPlainChatText(
+        eventSource: EventSource,
+        producer: ProducerScope<String>,
+        text: String
+    ) {
+        if (text.isEmpty()) return
+        val result = producer.trySend(text)
+        if (result.isFailure) eventSource.cancel()
     }
 
     /** Executes the shared non-streaming HTTP envelope; provider parsing stays at the call site. */
