@@ -37,11 +37,6 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
-internal enum class OAuthOwnerType { PROVIDER, MCP_SERVER }
-
-internal fun oauthStateBinding(ownerType: OAuthOwnerType, ownerId: String, resourceUri: String): String =
-    listOf(ownerType.name, ownerId, resourceUri.trim()).joinToString("\u0000")
-
 internal data class PendingOAuthAuthorization(
     val transactionId: String,
     val ownerType: OAuthOwnerType,
@@ -52,6 +47,11 @@ internal data class PendingOAuthAuthorization(
     val codeVerifier: String,
     val createdAtMillis: Long
 ) {
+    val owner: OAuthOwner
+        get() {
+            return OAuthOwner(ownerType, ownerId, resourceUri)
+        }
+
     fun toJson(): String = JSONObject()
         .put("version", VERSION)
         .put("transactionId", transactionId)
@@ -185,6 +185,13 @@ class OAuthSessionManager(
     private val appContext = context.applicationContext
     private val locks = ConcurrentHashMap<String, Mutex>()
 
+    private data class TokenRequest(
+        val owner: OAuthOwner,
+        val config: OAuth2Config,
+        val load: suspend () -> String?,
+        val save: suspend (oldState: String, newState: String) -> Boolean
+    )
+
     suspend fun providerAccessToken(provider: Provider): String {
         if (provider.authType != ProviderAuthType.OAUTH2) {
             throw IOException("Provider is not configured for OAuth 2.0.")
@@ -195,10 +202,17 @@ class OAuthSessionManager(
         val config = provider.oauthConfig?.requireValid()
             ?: throw IOException(tx("Enter valid OAuth settings and connect this provider."))
         val resourceUri = provider.baseUrl.trim()
-        val binding = oauthStateBinding(OAuthOwnerType.PROVIDER, provider.id, resourceUri)
-        return freshAccessToken("provider:${provider.id}", config, binding,
-            load = { stateStore.providerState(provider.id, config, resourceUri) },
-            save = { old, new -> stateStore.updateProviderStateIfUnchanged(provider.id, config, resourceUri, old, new) })
+        val owner = OAuthOwner(OAuthOwnerType.PROVIDER, provider.id, resourceUri)
+        return freshAccessToken(
+            TokenRequest(
+                owner = owner,
+                config = config,
+                load = { stateStore.providerState(provider.id, config, resourceUri) },
+                save = { old, new ->
+                    stateStore.updateProviderStateIfUnchanged(provider.id, config, resourceUri, old, new)
+                }
+            )
+        )
     }
 
     suspend fun mcpAccessToken(server: McpServerItem): String {
@@ -209,33 +223,24 @@ class OAuthSessionManager(
             runCatching { candidate.requireValid() }.getOrNull()
         } ?: throw OAuthSessionException("Enter valid OAuth settings and connect this MCP server.")
         val resourceUri = server.url.trim()
-        val binding = oauthStateBinding(OAuthOwnerType.MCP_SERVER, server.id, resourceUri)
-        return freshAccessToken("mcp:${server.id}", config, binding,
-            load = { stateStore.mcpState(server.id, config, resourceUri) },
-            save = { old, new -> stateStore.updateMcpStateIfUnchanged(server.id, config, resourceUri, old, new) })
+        val owner = OAuthOwner(OAuthOwnerType.MCP_SERVER, server.id, resourceUri)
+        return freshAccessToken(
+            TokenRequest(
+                owner = owner,
+                config = config,
+                load = { stateStore.mcpState(server.id, config, resourceUri) },
+                save = { old, new ->
+                    stateStore.updateMcpStateIfUnchanged(server.id, config, resourceUri, old, new)
+                }
+            )
+        )
     }
 
     internal suspend fun completeAuthorization(
         pending: PendingOAuthAuthorization,
         response: AuthorizationResponse
     ) {
-        val request = response.request
-        val challenge = OAuthPkce.codeChallenge(pending.codeVerifier)
-        val stateMatches = OAuthPkce.matchesState(pending.state, response.state) &&
-            OAuthPkce.matchesState(pending.state, request.state)
-        val redirectMatches = request.redirectUri.toString() == pending.config.redirectUri
-        val configurationMatches = request.configuration.authorizationEndpoint.toString() == pending.config.authorizationEndpoint &&
-            request.configuration.tokenEndpoint.toString() == pending.config.tokenEndpoint
-        val pkceMatches = request.codeVerifier == pending.codeVerifier &&
-            request.codeVerifierChallenge == challenge &&
-            request.codeVerifierChallengeMethod == OAuthPkce.CODE_CHALLENGE_METHOD_S256
-        val authorizationCode = response.authorizationCode
-        if (!stateMatches || !redirectMatches || !configurationMatches || !pkceMatches ||
-            request.clientId != pending.config.clientId || request.responseType != ResponseTypeValues.CODE ||
-            authorizationCode.isNullOrBlank() || authorizationCode.length > MAX_AUTHORIZATION_CODE_LENGTH
-        ) {
-            throw IOException(tx("The OAuth redirect did not match the pending sign-in."))
-        }
+        OAuthRedirectValidator.validate(pending, response)
 
         val service = OAuthAuthorizationServices.create(appContext)
         try {
@@ -277,7 +282,7 @@ class OAuthSessionManager(
             val authState = AuthState()
             authState.update(response, null as AuthorizationException?)
             authState.update(tokenResponse, null as AuthorizationException?)
-            val binding = oauthStateBinding(pending.ownerType, pending.ownerId, pending.resourceUri)
+            val binding = pending.owner.binding()
             val storedState = OAuthStateCodec.encode(pending.config, binding, authState.jsonSerializeString())
             val saved = when (pending.ownerType) {
                 OAuthOwnerType.PROVIDER -> stateStore.completeProviderAuthorization(
@@ -293,15 +298,11 @@ class OAuthSessionManager(
         }
     }
 
-    private suspend fun freshAccessToken(
-        key: String,
-        config: OAuth2Config,
-        binding: String,
-        load: suspend () -> String?,
-        save: suspend (oldState: String, newState: String) -> Boolean
-    ): String = withContext(Dispatchers.IO) {
-        locks.computeIfAbsent(key) { Mutex() }.withLock {
-            val rawState = load()?.takeIf(String::isNotBlank)
+    private suspend fun freshAccessToken(request: TokenRequest): String = withContext(Dispatchers.IO) {
+        val config = request.config
+        val binding = request.owner.binding()
+        locks.computeIfAbsent(request.owner.lockKey()) { Mutex() }.withLock {
+            val rawState = request.load()?.takeIf(String::isNotBlank)
                 ?: throw OAuthSessionException("Connect with OAuth before making requests.")
             val serialized = OAuthStateCodec.decode(rawState, config, binding)
                 ?: throw OAuthSessionException("OAuth settings changed. Connect again to continue.")
@@ -309,9 +310,7 @@ class OAuthSessionManager(
                 .getOrElse { throw OAuthSessionException("The saved OAuth state is invalid. Reconnect to continue.", it) }
             val savedConfiguration = authState.getAuthorizationServiceConfiguration()
                 ?: throw OAuthSessionException("The saved OAuth state is invalid. Reconnect to continue.")
-            if (savedConfiguration.authorizationEndpoint.toString() != config.authorizationEndpoint ||
-                savedConfiguration.tokenEndpoint.toString() != config.tokenEndpoint
-            ) {
+            if (!configurationMatches(savedConfiguration, config)) {
                 throw OAuthSessionException("OAuth settings changed. Connect again to continue.")
             }
 
@@ -345,8 +344,10 @@ class OAuthSessionManager(
                 }
 
                 val updatedState = OAuthStateCodec.encode(config, binding, authState.jsonSerializeString())
-                if (updatedState != rawState && !save(rawState, updatedState)) {
-                    throw OAuthSessionException("OAuth settings changed. Connect again to continue.")
+                if (updatedState != rawState) {
+                    if (!request.save(rawState, updatedState)) {
+                        throw OAuthSessionException("OAuth settings changed. Connect again to continue.")
+                    }
                 }
                 result
             } finally {
@@ -355,8 +356,15 @@ class OAuthSessionManager(
         }
     }
 
+    private fun configurationMatches(
+        savedConfiguration: AuthorizationServiceConfiguration,
+        config: OAuth2Config
+    ): Boolean {
+        if (savedConfiguration.authorizationEndpoint.toString() != config.authorizationEndpoint) return false
+        return savedConfiguration.tokenEndpoint.toString() == config.tokenEndpoint
+    }
+
     private companion object {
-        const val MAX_AUTHORIZATION_CODE_LENGTH = 8_192
         const val TOKEN_EXCHANGE_TIMEOUT_MS = 45_000L
         const val TOKEN_REFRESH_TIMEOUT_MS = 45_000L
     }
