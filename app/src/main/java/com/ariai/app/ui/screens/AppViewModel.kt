@@ -1963,22 +1963,10 @@ class AppViewModel(
         val sourceMessages = if (branchIndex >= 0) currentMessages.take(branchIndex + 1) else emptyList()
         val sourceTarget = sourceMessages.firstOrNull { it.id == message.id } ?: return message.chatId
         val newIds = sourceMessages.associate { it.id to java.util.UUID.randomUUID().toString() }
-        val branchTargetId = newIds.getValue(sourceTarget.id)
-        val siblingIds = linkedBranchSiblingIds(sourceTarget.id, sourceTarget.branchChildren, branchTargetId)
-        val branchedMessages = sourceMessages.map { source ->
-            val copiedId = newIds.getValue(source.id)
-            val branchChildren = if (source.id == sourceTarget.id) {
-                siblingIds.filterNot { it == copiedId }
-            } else {
-                source.branchChildren.map { newIds[it] ?: it }.distinct()
-            }
-            source.copy(
-                id = copiedId,
-                chatId = newChatId,
-                parentId = source.parentId?.let { newIds[it] ?: it },
-                branchChildren = branchChildren
-            )
-        }
+        val branchCopy = copyManualBranchMessages(sourceMessages, sourceTarget, newChatId, newIds)
+        val branchTargetId = branchCopy.targetId
+        val siblingIds = branchCopy.siblingIds
+        val branchedMessages = branchCopy.messages
 
         cancelActiveChatStreams()
         _toolExecutionUpdates.value = emptyList()
