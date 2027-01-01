@@ -13,7 +13,7 @@ class ProviderRequestPolicyTest {
     @Test
     fun `configuration reentry takes precedence over other credential state`() {
         val error = errorFor(
-            provider(
+            provider().copy(
                 providerConfigNeedsReentry = true,
                 apiKeyNeedsReentry = true,
                 oauthStateNeedsReentry = true
@@ -29,7 +29,7 @@ class ProviderRequestPolicyTest {
 
     @Test
     fun `blank locked API key requires reentry except for Ollama`() {
-        val error = errorFor(provider(apiKeyNeedsReentry = true))
+        val error = errorFor(provider().copy(apiKeyNeedsReentry = true))
 
         assertEquals(
             "${tx("The saved API key could not be unlocked.")} " +
@@ -37,22 +37,25 @@ class ProviderRequestPolicyTest {
             error.message
         )
         validateProviderRequestState(
-            provider(type = ProviderType.OLLAMA, apiKeyNeedsReentry = true)
+            provider(type = ProviderType.OLLAMA).copy(apiKeyNeedsReentry = true)
         )
     }
 
     @Test
     fun `a replacement API key clears the reentry requirement`() {
-        validateProviderRequestState(provider(apiKey = "replacement", apiKeyNeedsReentry = true))
+        validateProviderRequestState(
+            provider(apiKey = "replacement").copy(apiKeyNeedsReentry = true)
+        )
     }
 
     @Test
     fun `OAuth reentry applies only to OAuth providers`() {
-        val oauth = provider(authType = ProviderAuthType.OAUTH2, oauthStateNeedsReentry = true)
+        val oauth = provider(authType = ProviderAuthType.OAUTH2)
+            .copy(oauthStateNeedsReentry = true)
         val error = errorFor(oauth)
 
         assertEquals(tx("Reconnect this provider; its saved OAuth state could not be unlocked."), error.message)
-        validateProviderRequestState(provider(oauthStateNeedsReentry = true))
+        validateProviderRequestState(provider().copy(oauthStateNeedsReentry = true))
     }
 
     @Test
@@ -66,18 +69,12 @@ class ProviderRequestPolicyTest {
     private fun provider(
         type: ProviderType = ProviderType.OPENAI_COMPATIBLE,
         authType: ProviderAuthType = ProviderAuthType.API_KEY,
-        apiKey: String = "",
-        apiKeyNeedsReentry: Boolean = false,
-        providerConfigNeedsReentry: Boolean = false,
-        oauthStateNeedsReentry: Boolean = false
+        apiKey: String = ""
     ) = Provider(
         name = "Test provider",
         type = type,
         baseUrl = "https://api.example.test/v1",
         authType = authType,
-        apiKey = apiKey,
-        apiKeyNeedsReentry = apiKeyNeedsReentry,
-        providerConfigNeedsReentry = providerConfigNeedsReentry,
-        oauthStateNeedsReentry = oauthStateNeedsReentry
+        apiKey = apiKey
     )
 }
