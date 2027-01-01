@@ -1454,7 +1454,7 @@ class AppViewModel(
                     val enabledAgentTools = turnAgent?.tools?.toSet()
                     fun agentAllows(tool: AgentTool): Boolean = enabledAgentTools == null || tool in enabledAgentTools
                     val customSystemPrompt = turnChat?.systemPrompt?.takeIf { it.isNotBlank() }?.let { prompt ->
-                        resolvePromptVariables(prompt, turnAgent, turnChat, promptModelName(turnChat))
+                        resolvePromptVariables(prompt, turnAgent, turnChat, promptModelName(turnChat, providers.value))
                     } ?: getAgentSystemPrompt()
                     val allowWebSearch = agentAllows(AgentTool.WEB_SEARCH)
                     val allowCalculator = agentAllows(AgentTool.CALCULATOR)
@@ -2128,16 +2128,8 @@ class AppViewModel(
         )
     }
 
-    private fun getAgentSystemPrompt(): String? {
-        val chat = getCurrentChat() ?: return null
-        val agent = chat.agentId?.let { id -> agents.value.find { it.id == id } } ?: return null
-        return resolvePromptVariables(agent.systemPrompt, agent, chat, promptModelName(chat))
-    }
-
-    /** Display name of the chat's model, used for the {{model}} prompt variable. */
-    private fun promptModelName(chat: Chat): String =
-        providers.value.firstOrNull { it.id == chat.providerId }
-            ?.models?.firstOrNull { it.id == chat.modelId }?.displayName ?: chat.modelId ?: tx("AI")
+    private fun getAgentSystemPrompt(): String? =
+        resolveAgentSystemPrompt(getCurrentChat(), agents.value, providers.value)
 
     /** Renames a chat; blank titles are ignored. */
     fun renameChat(chatId: String, newTitle: String) {
