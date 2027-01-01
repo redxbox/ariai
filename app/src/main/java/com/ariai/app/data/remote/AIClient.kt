@@ -56,20 +56,7 @@ class AIClient(
 
     /** Applies provider auth, then custom headers so explicitly configured headers can override defaults. */
     private suspend fun Request.Builder.addProviderHeaders(provider: Provider, modelId: String? = null): Request.Builder {
-        if (provider.providerConfigNeedsReentry) {
-            throw IOException(
-                "${tx("Saved provider settings could not be unlocked.")} " +
-                    tx("Re-enter the provider configuration in AI Providers and save.")
-            )
-        }
-        if (provider.authType == ProviderAuthType.API_KEY && provider.apiKeyNeedsReentry &&
-            provider.apiKey.isBlank() && provider.type != ProviderType.OLLAMA
-        ) {
-            throw IOException("${tx("The saved API key could not be unlocked.")} ${tx("Re-enter it in AI Providers and save.")}")
-        }
-        if (provider.authType == ProviderAuthType.OAUTH2 && provider.oauthStateNeedsReentry) {
-            throw IOException(tx("Reconnect this provider; its saved OAuth state could not be unlocked."))
-        }
+        validateProviderRequestState(provider)
         val key = when (provider.authType) {
             ProviderAuthType.API_KEY -> provider.apiKey.trim()
             ProviderAuthType.OAUTH2 -> (oauthSessionManager
