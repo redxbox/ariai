@@ -1261,17 +1261,15 @@ class AppViewModel(
         }
     }
 
-    private fun resolveLocalSearchKey(searchMode: SearchMode, provider: Provider): Pair<String, String>? {
-        if (!(searchMode == SearchMode.LOCAL || (searchMode == SearchMode.MODEL && !supportsNativeSearch(provider)))) return null
-        return resolveSearchProviderKey(searchKeys.value, searchProvider.value)?.let { name ->
-            val apiKey = searchKeys.value[name].orEmpty()
-            if (searchProviderTypeForKey(name) == SearchProviderType.BING || apiKey.isNotBlank()) {
-                name to apiKey
-            } else {
-                null
-            }
-        }
-    }
+    private fun resolveLocalSearchKey(searchMode: SearchMode, provider: Provider): Pair<String, String>? =
+        resolveLocalSearchKeyForRequest(
+            LocalSearchKeyRequest(
+                mode = searchMode,
+                provider = provider,
+                searchKeys = searchKeys.value,
+                preferredProvider = searchProvider.value
+            )
+        )
 
     private fun sendMessageInternal(
         content: String,
