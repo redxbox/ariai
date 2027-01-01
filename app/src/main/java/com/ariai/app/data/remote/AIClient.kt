@@ -841,25 +841,8 @@ class AIClient(
         return enabled.filter { it == "google_search" || it == "url_context" }.toMutableList()
     }
 
-    internal fun buildChatUrl(provider: Provider, modelId: String = "", forceNonStream: Boolean = false): String {
-        val base = provider.baseUrl.trimEnd('/')
-
-        return when (provider.type) {
-            ProviderType.GEMINI -> {
-                val model = modelId.takeIf { it.isNotBlank() && !it.contains("/") }
-                    ?: throw IllegalStateException("No Gemini model is selected")
-                if (forceNonStream) {
-                    "$base/models/$model:generateContent"
-                } else {
-                    "$base/models/$model:streamGenerateContent?alt=sse"
-                }
-            }
-            ProviderType.ANTHROPIC -> "${base.removeSuffix("/v1")}/v1/messages"
-            else -> {
-                if (isResponsesMode(provider, modelId)) "$base/responses" else "$base/chat/completions"
-            }
-        }
-    }
+    internal fun buildChatUrl(provider: Provider, modelId: String = "", forceNonStream: Boolean = false): String =
+        buildProviderChatUrl(ChatEndpointRequest(provider, modelId, forceNonStream))
 
     private fun responsesTextFlow(
         provider: Provider,
